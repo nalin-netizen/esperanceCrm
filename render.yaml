@@ -27,9 +27,9 @@ services:
       - key: R2_SECRET_ACCESS_KEY
         sync: false
       - key: R2_PRIVATE_BUCKET
-        value: esperance-os-private
+        value: esperancecrm
       - key: R2_HR_BUCKET
-        value: esperance-os-hr-confidential
+        value: esperancecrm
       # Optional Resend Email & Cron
       - key: RESEND_API_KEY
         sync: false
