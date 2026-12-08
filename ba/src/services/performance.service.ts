@@ -1527,7 +1527,7 @@ export class PerformanceService {
   /** Flat rows for CSV/Excel export: exactly the values shown on screen. */
   static async getExportRows(ctx: ServiceContext, opts: { period?: unknown; filters?: TeamPerformanceFilters; employeeId?: string } = {}) {
     const scope = requirePermission(ctx.actor, "report:export");
-    const kpiScope = getPermissionScope(ctx.actor.role, "kpi:read");
+    const kpiScope = getPermissionScope(ctx.actor, "kpi:read");
     const cc = await computeContext(ctx);
     const period = resolvePeriodFromQuery(opts.period, cc.today);
     let employees: PerformanceEmployee[];

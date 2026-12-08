@@ -5,11 +5,15 @@ export * from "./config/performance-engine";
 export * from "./config/kpi-catalog";
 export * from "./config/terminology";
 export {
+  ALL_PERMISSION_ACTIONS,
   canPerform,
   canPerformAny,
+  CORE_ADMIN_PROTECTED_ACTIONS,
   getPermissionScope,
+  PERMISSION_CATALOG,
   type AccessScope,
-  type PermissionAction
+  type PermissionAction,
+  type PermissionCatalogItem
 } from "./authorization/matrix";
 
 import type { AppRole } from "./types";

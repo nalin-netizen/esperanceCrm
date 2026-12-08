@@ -1,4 +1,4 @@
-import type { ActorContext, AppRole } from "../types";
+import type { AccessScope, ActorContext, AppRole } from "../types";
 
 export type PermissionAction =
   | "lead:read"
@@ -49,7 +49,7 @@ export type PermissionAction =
   | "availability:read"
   | "schedule:manage";
 
-export type AccessScope = "all" | "team" | "own" | "limited" | "none";
+export type { AccessScope };
 
 export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessScope>> = {
   "lead:read": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "own", bdm: "own", sales: "own" },
@@ -103,15 +103,74 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "schedule:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
 };
 
-export function getPermissionScope(role: AppRole, action: PermissionAction): AccessScope {
-  return PERMISSION_MATRIX[action][role];
+export const CORE_ADMIN_PROTECTED_ACTIONS = new Set<PermissionAction>([
+  "settings:manage",
+  "user:manage_roles",
+  "user:create",
+  "audit:read"
+]);
+
+export interface PermissionCatalogItem {
+  action: PermissionAction;
+  module: string;
+  label: string;
+  coreAdminProtected: boolean;
+}
+
+export const ALL_PERMISSION_ACTIONS = Object.keys(PERMISSION_MATRIX) as PermissionAction[];
+
+const PERMISSION_MODULES: Record<string, string> = {
+  lead: "Leads & Imports",
+  work: "Leads & Imports",
+  client: "Clients & Transfers",
+  transfer: "Clients & Transfers",
+  activity: "Activities & Meetings",
+  meeting: "Activities & Meetings",
+  deal: "Sales & Onboarding",
+  proposal: "Sales & Onboarding",
+  onboarding: "Sales & Onboarding",
+  daily_update: "Performance & Daily Reports",
+  kpi: "Performance & Daily Reports",
+  performance: "Performance & Daily Reports",
+  employee: "Employees & HR",
+  hr_document: "Employees & HR",
+  hiring: "Employees & HR",
+  user: "Administration",
+  team: "Administration",
+  settings: "Administration",
+  audit: "Administration",
+  report: "Reports & Analytics",
+  attendance: "Attendance & Availability",
+  availability: "Attendance & Availability",
+  schedule: "Attendance & Availability"
+};
+
+export const PERMISSION_CATALOG: PermissionCatalogItem[] = ALL_PERMISSION_ACTIONS.map((action) => {
+  const [prefix = "other", verb = action] = action.split(":");
+  return {
+    action,
+    module: PERMISSION_MODULES[prefix] ?? "Platform",
+    label: `${prefix.replace(/_/g, " ")}: ${verb.replace(/_/g, " ")}`.replace(/\b\w/g, (c) => c.toUpperCase()),
+    coreAdminProtected: CORE_ADMIN_PROTECTED_ACTIONS.has(action)
+  };
+});
+
+export function getPermissionScope(roleOrActor: AppRole | ActorContext, action: PermissionAction): AccessScope {
+  if (typeof roleOrActor === "string") {
+    return PERMISSION_MATRIX[action][roleOrActor];
+  }
+  const override = roleOrActor.effectivePermissions?.[action];
+  if (override) {
+    return override;
+  }
+  return PERMISSION_MATRIX[action][roleOrActor.role];
 }
 
 export function canPerform(actor: ActorContext, action: PermissionAction): boolean {
   if (actor.employmentStatus !== "active" && actor.employmentStatus !== "on_notice") {
     return false;
   }
-  return getPermissionScope(actor.role, action) !== "none";
+  return getPermissionScope(actor, action) !== "none";
 }
 
 export function canPerformAny(actor: ActorContext, actions: PermissionAction[]): boolean {

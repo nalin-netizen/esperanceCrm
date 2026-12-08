@@ -2,9 +2,13 @@ import { assertActiveActor, canPerform, requirePermission } from "@ba/authorizat
 import {
   createPresignedDownloadUrl,
   createPresignedUploadUrl,
+  createSupabaseSignedDownloadUrl,
+  createSupabaseSignedUploadUrl,
   generateServerObjectKey,
   isR2Configured,
+  isSupabaseStorageAvailable,
   validateUploadMetadata,
+  verifySupabaseObjectExists,
   verifyUploadedObjectExists
 } from "@ba/integrations";
 import type { StorageBucketScope } from "@ba/types";
@@ -51,15 +55,25 @@ export class FileService {
       filename: input.filename
     });
 
-    const signed =
-      !isR2Configured() && process.env.NODE_ENV !== "production"
-        ? { uploadUrl: null as string | null, expiresInSeconds: 900 }
-        : await createPresignedUploadUrl({
+    const useR2 = isR2Configured();
+    const useSupabaseStorage = !useR2 && isSupabaseStorageAvailable();
+    if (!useR2 && !useSupabaseStorage && process.env.NODE_ENV === "production") {
+      throw new AppError("STORAGE_UNCONFIGURED", "Private object storage is not configured.", 503);
+    }
+
+    const signed = useR2
+      ? await createPresignedUploadUrl({
+          scope: input.scope,
+          objectKey,
+          mimeType: input.mimeType,
+          sizeBytes: input.sizeBytes
+        })
+      : useSupabaseStorage
+        ? await createSupabaseSignedUploadUrl({
             scope: input.scope,
-            objectKey,
-            mimeType: input.mimeType,
-            sizeBytes: input.sizeBytes
-          });
+            objectKey
+          })
+        : { uploadUrl: null as string | null, expiresInSeconds: 900 };
 
     const fileRes = await ctx.db
       .from("files")
@@ -72,7 +86,7 @@ export class FileService {
         owner_id: ctx.actor.userId,
         entity_type: input.entityType,
         entity_id: input.entityId ?? null,
-        status: !isR2Configured() && process.env.NODE_ENV !== "production" ? "verified" : "pending_upload",
+        status: !useR2 && !useSupabaseStorage ? "verified" : "pending_upload",
         created_by: ctx.actor.userId
       })
       .select("*")
@@ -101,10 +115,17 @@ export class FileService {
       throw new AppError("FORBIDDEN", "You are not authorized to verify this file upload.", 403);
     }
 
-    const check = await verifyUploadedObjectExists({
-      scope: file.bucket_scope as StorageBucketScope,
-      objectKey: file.r2_object_key
-    });
+    const check = isR2Configured()
+      ? await verifyUploadedObjectExists({
+          scope: file.bucket_scope as StorageBucketScope,
+          objectKey: file.r2_object_key
+        })
+      : isSupabaseStorageAvailable()
+        ? await verifySupabaseObjectExists({
+            scope: file.bucket_scope as StorageBucketScope,
+            objectKey: file.r2_object_key
+          })
+        : { exists: false };
 
     if (!check.exists) {
       throw new AppError("UPLOAD_NOT_FOUND", "Uploaded object was not found in private storage.", 404);
@@ -188,14 +209,25 @@ export class FileService {
       }
     }
 
-    const signed =
-      !isR2Configured() && process.env.NODE_ENV !== "production"
-        ? { downloadUrl: null as string | null, expiresInSeconds: 900 }
-        : await createPresignedDownloadUrl({
+    const useR2 = isR2Configured();
+    const useSupabaseStorage = !useR2 && isSupabaseStorageAvailable();
+    if (!useR2 && !useSupabaseStorage && process.env.NODE_ENV === "production") {
+      throw new AppError("STORAGE_UNCONFIGURED", "Private object storage is not configured.", 503);
+    }
+
+    const signed = useR2
+      ? await createPresignedDownloadUrl({
+          scope: file.bucket_scope as StorageBucketScope,
+          objectKey: file.r2_object_key,
+          downloadFilename: file.original_filename
+        })
+      : useSupabaseStorage
+        ? await createSupabaseSignedDownloadUrl({
             scope: file.bucket_scope as StorageBucketScope,
             objectKey: file.r2_object_key,
             downloadFilename: file.original_filename
-          });
+          })
+        : { downloadUrl: null as string | null, expiresInSeconds: 900 };
 
     return {
       downloadUrl: signed.downloadUrl,

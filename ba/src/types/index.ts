@@ -136,6 +136,35 @@ export interface EmployeeStatusSnapshot {
   lastHeartbeatAt?: string | null;
 }
 
+export type AccessScope = "all" | "team" | "own" | "limited" | "none";
+export type PermissionOverrideMode = "inherit" | "allow" | "deny";
+
+export interface RolePermissionRecord {
+  id: string;
+  role: AppRole;
+  action: string;
+  scope: AccessScope;
+  reason: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EmployeePermissionOverrideRecord {
+  id: string;
+  user_id: string;
+  action: string;
+  mode: PermissionOverrideMode;
+  scope: AccessScope | null;
+  is_temporary: boolean;
+  effective_from: string;
+  expires_at: string | null;
+  reason: string;
+  granted_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ActorContext {
   userId: string;
   /** Employee reference code (ESP-E-0001), used for readable profile URLs. */
@@ -147,6 +176,8 @@ export interface ActorContext {
   reportingManagerId: string | null;
   employmentStatus: EmploymentStatus;
   mustChangePassword: boolean;
+  permissionRevision?: number;
+  effectivePermissions?: Record<string, AccessScope>;
 }
 
 export interface PaginatedResult<T> {
@@ -174,6 +205,7 @@ export interface ProfileRecord {
   avatar_file_key: string | null;
   must_change_password?: boolean;
   password_changed_at?: string | null;
+  permission_revision?: number;
   created_at: string;
   updated_at: string;
 }

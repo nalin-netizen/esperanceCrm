@@ -8,6 +8,7 @@ import {
   formatInrFromPaise,
   getPermissionScope,
   HRService,
+  PermissionService,
   PresenceService,
   RecordRefService,
   ROLE_LABELS,
@@ -32,6 +33,7 @@ import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { EmployeeProfileTabs } from "@/features/hr/employee-profile-tabs";
 import { EmployeeDocumentsPanel, EmployeeEditPanel } from "@/features/hr/employee-profile-panels";
+import { EmployeePermissionOverridesPanel } from "@/features/hr/employee-permission-overrides-panel";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
 
 export const dynamic = "force-dynamic";
@@ -167,18 +169,29 @@ async function EmployeeAttendanceSection({ ctx, employeeId, isSelf }: { ctx: Ser
 
 async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; employee: Record<string, unknown> }) {
   const employeeId = String(employee.id);
-  const [teams, managers, accountActivity] = await Promise.all([
+  const [teams, managers, accountActivity, permissionSummary] = await Promise.all([
     TeamService.listTeams(ctx),
     UserService.listActiveManagers(ctx),
-    UserService.getEmployeeAccountActivity(ctx, employeeId)
+    UserService.getEmployeeAccountActivity(ctx, employeeId),
+    PermissionService.listEmployeeOverrides(ctx, employeeId)
   ]);
   return (
-    <EmployeeEditPanel
-      employee={employee}
-      teams={teams}
-      managers={managers}
-      accountActivity={accountActivity}
-    />
+    <div className="space-y-6">
+      <EmployeeEditPanel
+        employee={employee}
+        teams={teams}
+        managers={managers}
+        accountActivity={accountActivity}
+      />
+      <EmployeePermissionOverridesPanel
+        employeeId={employeeId}
+        employeeName={String(employee.full_name)}
+        role={employee.role as AppRole}
+        roleScopes={permissionSummary.roleScopes}
+        initialOverrides={permissionSummary.overrides}
+        permissionRevision={permissionSummary.profile.permissionRevision}
+      />
+    </div>
   );
 }
 
@@ -208,7 +221,7 @@ export default async function EmployeeProfilePage({ params }: Params) {
   const canReadDocs = canPerform(ctx.actor, "hr_document:read") && (isAdmin || ctx.actor.role === "hr" || isSelf);
   const canReadAttendance = isSelf || canPerform(ctx.actor, "attendance:read_team");
   // Performance is confidential: self, org-wide roles, or the employee's own manager (service re-checks).
-  const kpiScope = getPermissionScope(ctx.actor.role, "kpi:read");
+  const kpiScope = getPermissionScope(ctx.actor, "kpi:read");
   const canViewPerformance =
     employee.role !== "admin" &&
     (isSelf || kpiScope === "all" || (kpiScope === "team" && String(employee.reporting_manager_id ?? "") === ctx.actor.userId));

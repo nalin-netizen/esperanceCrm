@@ -52,6 +52,7 @@ import {
   upsertTermsTemplateAction
 } from "@/features/hr/actions";
 import { PerformanceTargetSettings } from "@/features/performance/performance-target-settings";
+import { RolePermissionsPanel, type RolePermissionMatrixRow } from "@/features/admin/role-permissions-panel";
 import { callAction } from "@/lib/action-result";
 
 export function CreateTeamCard() {
@@ -821,6 +822,7 @@ function TagManagerPanel({ initialTags }: { initialTags: TagRecord[] }) {
 
 const SETTINGS_SECTIONS = [
   { key: "policies", label: "General & Transfer Policies" },
+  { key: "permissions", label: "Roles & Permissions" },
   { key: "tags", label: "Tag Management" },
   { key: "kpi", label: "KPI Thresholds" },
   { key: "targets", label: "Performance Targets" },
@@ -834,13 +836,15 @@ export function SettingsWorkspace({
   services,
   terms,
   initialTags = [],
-  initialKpiThresholds = DEFAULT_KPI_THRESHOLDS
+  initialKpiThresholds = DEFAULT_KPI_THRESHOLDS,
+  roleMatrix = []
 }: {
   settings: Array<Record<string, unknown>>;
   services: Array<Record<string, unknown>>;
   terms: Array<Record<string, unknown>>;
   initialTags?: TagRecord[];
   initialKpiThresholds?: KpiThresholdsConfig;
+  roleMatrix?: RolePermissionMatrixRow[];
 }) {
   const [section, setSection] = React.useState<(typeof SETTINGS_SECTIONS)[number]["key"]>("policies");
   const [srvDrawerOpen, setSrvDrawerOpen] = React.useState(false);
@@ -925,6 +929,8 @@ export function SettingsWorkspace({
             ))
           )
         ) : null}
+
+        {section === "permissions" ? <RolePermissionsPanel initialRows={roleMatrix} /> : null}
 
         {section === "tags" ? <TagManagerPanel initialTags={initialTags} /> : null}
 

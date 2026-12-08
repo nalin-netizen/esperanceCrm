@@ -5,12 +5,15 @@ import {
   HRService,
   KPIService,
   NotificationService,
+  PermissionService,
   SettingsService,
   TeamService,
   UserService,
+  type AccessScope,
   type AppRole,
   type CandidateStage,
-  type EmploymentStatus
+  type EmploymentStatus,
+  type PermissionOverrideMode
 } from "@esperance/ba";
 import { requireServiceContext } from "@/lib/supabase/server";
 import { revalidateDashboards, runAction } from "@/lib/server-action";
@@ -299,6 +302,45 @@ export async function updateKpiThresholdsAction(payload: Record<string, unknown>
     const res = await KPIService.updateKpiThresholds(ctx, payload, reason);
     revalidatePath("/settings");
     revalidatePath("/performance");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function updateRolePermissionAction(payload: {
+  role: AppRole;
+  action: string;
+  scope: AccessScope;
+  reason: string;
+}) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await PermissionService.updateRolePermission(ctx, payload);
+    revalidatePath("/settings");
+    revalidatePath("/", "layout");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function upsertEmployeePermissionOverrideAction(
+  userId: string,
+  payload: {
+    action: string;
+    mode: PermissionOverrideMode;
+    scope?: AccessScope | null;
+    isTemporary?: boolean;
+    effectiveFrom?: string;
+    expiresAt?: string | null;
+    reason: string;
+  }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await PermissionService.upsertEmployeeOverride(ctx, userId, payload);
+    revalidatePath("/employees");
+    revalidatePath("/employees/[id]", "page");
+    revalidatePath("/", "layout");
     revalidateDashboards();
     return res;
   });

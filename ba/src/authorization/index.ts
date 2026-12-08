@@ -1,15 +1,30 @@
 import type { ActorContext } from "@ba/types";
 import { AppError } from "@ba/utils";
 import {
+  ALL_PERMISSION_ACTIONS,
   canPerform,
   canPerformAny,
+  CORE_ADMIN_PROTECTED_ACTIONS,
   getPermissionScope,
+  PERMISSION_CATALOG,
   PERMISSION_MATRIX,
   type AccessScope,
-  type PermissionAction
+  type PermissionAction,
+  type PermissionCatalogItem
 } from "./matrix";
 
-export { canPerform, canPerformAny, getPermissionScope, PERMISSION_MATRIX, type AccessScope, type PermissionAction };
+export {
+  ALL_PERMISSION_ACTIONS,
+  canPerform,
+  canPerformAny,
+  CORE_ADMIN_PROTECTED_ACTIONS,
+  getPermissionScope,
+  PERMISSION_CATALOG,
+  PERMISSION_MATRIX,
+  type AccessScope,
+  type PermissionAction,
+  type PermissionCatalogItem
+};
 
 export function assertActiveActor(actor: ActorContext): void {
   if (actor.employmentStatus !== "active" && actor.employmentStatus !== "on_notice") {
@@ -23,7 +38,7 @@ export function assertActiveActor(actor: ActorContext): void {
 
 export function requirePermission(actor: ActorContext, action: PermissionAction): AccessScope {
   assertActiveActor(actor);
-  const scope = getPermissionScope(actor.role, action);
+  const scope = getPermissionScope(actor, action);
   if (scope === "none") {
     throw new AppError(
       "FORBIDDEN",

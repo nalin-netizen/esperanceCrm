@@ -29,6 +29,16 @@ export function assertValidOptionalUuid(value: string | null | undefined, label 
   return assertValidUuid(value, label);
 }
 
+/** Validates a Zod SafeParse return value or throws an AppError("VALIDATION_ERROR", 400). */
+export function parseOrThrow<T>(
+  result: { success: true; data: T } | { success: false; error: { issues: Array<{ message: string }> } }
+): T {
+  if (!result.success) {
+    throw new AppError("VALIDATION_ERROR", result.error.issues[0]?.message ?? "Invalid input.", 400);
+  }
+  return result.data;
+}
+
 export function assertValidIsoTimestamp(value: string | null | undefined, label = "timestamp"): Date | undefined {
   if (!value) return undefined;
   const parsed = new Date(value);

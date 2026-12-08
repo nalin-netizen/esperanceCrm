@@ -174,7 +174,7 @@ export class ImportService {
     );
     const leadLookupByRef = new Map<string, string>();
     type LeadRefRow = { id: string; lead_code: string; normalized_email: string | null; normalized_phone: string | null };
-    const leadScope = getPermissionScope(ctx.actor.role, "lead:read");
+    const leadScope = getPermissionScope(ctx.actor, "lead:read");
     const buildLeadLookup = (col: string, vals: string[]) => {
       let q = ctx.db.from("leads").select("id, lead_code, normalized_email, normalized_phone").in(col, vals);
       if (leadScope === "own" || (leadScope === "team" && !ctx.actor.teamId)) {

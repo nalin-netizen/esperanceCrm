@@ -10,6 +10,7 @@ import {
 import { changePasswordSchema } from "@ba/validation";
 
 import { AppError } from "@ba/utils";
+import { PermissionService } from "./permission.service";
 import { ROLE_DASHBOARD_PATHS } from "../config/terminology";
 
 export function getDefaultDashboardPath(role: AppRole, mustChangePassword = false): string {
@@ -45,7 +46,7 @@ export function isTransientAuthError(err: { name?: string; status?: number }): b
 }
 
 const PROFILE_ACTOR_COLUMNS =
-  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, must_change_password";
+  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, must_change_password, permission_revision";
 
 export class AuthService {
   static async resolveActorFromToken(accessToken: string): Promise<ActorContext> {
@@ -71,6 +72,7 @@ export class AuthService {
           | "reporting_manager_id"
           | "employment_status"
           | "must_change_password"
+          | "permission_revision"
         >>();
 
     const [userResult, hintedProfileResult] = await Promise.all([
@@ -109,6 +111,8 @@ export class AuthService {
       );
     }
 
+    const effectivePermissions = await PermissionService.resolveEffectivePermissions(db, profile.id, profile.role);
+
     return {
       userId: profile.id,
       employeeCode: profile.employee_code ?? null,
@@ -118,7 +122,9 @@ export class AuthService {
       teamId: profile.team_id,
       reportingManagerId: profile.reporting_manager_id,
       employmentStatus: profile.employment_status,
-      mustChangePassword: Boolean(profile.must_change_password)
+      mustChangePassword: Boolean(profile.must_change_password),
+      permissionRevision: Number(profile.permission_revision ?? 1),
+      effectivePermissions
     };
   }
 

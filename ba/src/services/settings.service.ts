@@ -169,10 +169,10 @@ export class SearchService {
     const q = sanitizePostgrestSearch(queryText);
     if (q.length < 2) return { leads: [], clients: [], deals: [], employees: [] };
 
-    const leadScope = getPermissionScope(ctx.actor.role, "lead:read");
-    const clientScope = getPermissionScope(ctx.actor.role, "client:read");
-    const dealScope = getPermissionScope(ctx.actor.role, "deal:read");
-    const empScope = getPermissionScope(ctx.actor.role, "employee:read_directory");
+    const leadScope = getPermissionScope(ctx.actor, "lead:read");
+    const clientScope = getPermissionScope(ctx.actor, "client:read");
+    const dealScope = getPermissionScope(ctx.actor, "deal:read");
+    const empScope = getPermissionScope(ctx.actor, "employee:read_directory");
 
     const leadsQuery = canPerform(ctx.actor, "lead:read")
       ? (() => {

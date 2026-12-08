@@ -92,7 +92,7 @@ export default async function LeadsPage({
   const namesMap = await UserService.getEmployeeNames(ctx, [...personIds]);
   const employeeNames = Object.fromEntries(namesMap.entries());
 
-  const updateScope = getPermissionScope(ctx.actor.role, "lead:update");
+  const updateScope = getPermissionScope(ctx.actor, "lead:update");
   const canUpdate = canPerform(ctx.actor, "lead:update");
   const canAssign = updateScope === "all" || updateScope === "team";
 

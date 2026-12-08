@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { isR2Configured, isSupabaseConfigured } from "@esperance/ba";
+import { isR2Configured, isSupabaseConfigured, isSupabaseStorageAvailable } from "@esperance/ba";
 
 export async function GET() {
   return NextResponse.json({
@@ -9,6 +9,7 @@ export async function GET() {
     timezone: process.env.APP_TIMEZONE || "Asia/Kolkata",
     integrations: {
       supabaseConfigured: isSupabaseConfigured(),
+      supabaseStorageConfigured: isSupabaseStorageAvailable(),
       r2Configured: isR2Configured(),
       resendConfigured: Boolean(process.env.RESEND_API_KEY)
     }
