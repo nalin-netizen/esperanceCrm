@@ -17,8 +17,8 @@ cd D:\Esperance\ba
 npx supabase@latest login
 npx supabase@latest init
 npx supabase@latest link --project-ref mjnxvswkuijhemzexjxz
-npx supabase@latest db push --dry-run
-npx supabase@latest db push
+npx supabase@latest db push --dry-run --remote
+npx supabase@latest db push --remote
 ```
 - `init` only adds `supabase/config.toml`; existing migrations are kept. Answer "N" to the VS Code / IntelliJ prompts.
 - `link` asks for the database password. Type it at the prompt; never put it in a file or chat.

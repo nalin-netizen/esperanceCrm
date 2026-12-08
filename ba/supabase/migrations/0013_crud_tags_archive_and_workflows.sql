@@ -136,6 +136,7 @@ CREATE POLICY client_contacts_write ON public.client_contacts FOR ALL
   WITH CHECK ((SELECT public.app_is_active()) AND public.can_access_client(client_id));
 
 -- 5. Exclude soft-archived records from KPI & Dashboard RPCs
+DROP FUNCTION IF EXISTS public.rpc_deal_stage_summary(uuid, uuid);
 CREATE OR REPLACE FUNCTION public.rpc_deal_stage_summary(p_owner_id uuid DEFAULT NULL, p_team_id uuid DEFAULT NULL)
 RETURNS TABLE(stage text, deal_count bigint, total_value_paise bigint)
 LANGUAGE sql

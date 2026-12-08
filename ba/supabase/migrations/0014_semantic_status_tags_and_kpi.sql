@@ -33,7 +33,7 @@ END $$;
 UPDATE public.leads
 SET
   temperature = CASE
-    WHEN status IN ('hot', 'warm', 'cold') THEN status
+    WHEN status::text IN ('hot', 'warm', 'cold') THEN status::text
     ELSE 'unclassified'
   END,
   workflow_status = CASE
