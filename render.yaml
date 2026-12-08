@@ -1,0 +1,39 @@
+services:
+  - type: web
+    name: esperancecrm
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev --prefix ba && npm install --include=dev --prefix Fe && npm run build --prefix Fe
+    startCommand: npm run start --prefix Fe
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: NEXT_PUBLIC_APP_URL
+        value: https://esperancecrm.onrender.com
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        value: https://mjnxvswkuijhemzexjxz.supabase.co
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      # Optional Cloudflare R2 storage (private Supabase Storage works automatically when omitted)
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_PRIVATE_BUCKET
+        value: esperance-os-private
+      - key: R2_HR_BUCKET
+        value: esperance-os-hr-confidential
+      # Optional Resend Email & Cron
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: Esperance OS <noreply@theesperance.com>
+      - key: CRON_SECRET
+        sync: false

@@ -6,7 +6,8 @@ import { getServerEnv } from "@ba/config";
 import {
   createUserScopedSupabaseClient,
   isR2Configured,
-  isSupabaseConfigured
+  isSupabaseConfigured,
+  isSupabaseStorageAvailable
 } from "@ba/integrations";
 import { runScheduledJob, type ScheduledJobName } from "@ba/jobs";
 import {
@@ -112,6 +113,7 @@ const server = http.createServer(async (req, res) => {
         timezone: env.APP_TIMEZONE,
         integrations: {
           supabaseConfigured: isSupabaseConfigured(),
+          supabaseStorageConfigured: isSupabaseStorageAvailable(),
           r2Configured: isR2Configured(),
           resendConfigured: Boolean(env.RESEND_API_KEY)
         }
