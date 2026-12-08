@@ -192,7 +192,7 @@ export class SearchService {
       ? (() => {
           let cq = ctx.db
             .from("v_client_attribution")
-            .select("id, client_id, client_code, company_name, status")
+            .select("client_id, client_code, company_name, status")
             .or(`company_name.ilike.%${q}%,client_code.ilike.%${q}%`)
             .limit(6);
           if (clientScope === "team" && ctx.actor.teamId) cq = cq.eq("team_id", ctx.actor.teamId);

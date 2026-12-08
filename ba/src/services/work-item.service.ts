@@ -673,7 +673,7 @@ export class WorkItemService {
       canSeeInterviews
         ? ctx.db
             .from("interviews")
-            .select("id, candidate_id, job_opening_id, round_name, scheduled_at, status, interviewer_id, feedback_notes")
+            .select("id, candidate_id, round_name, scheduled_at, status, interviewer_id, feedback_notes")
             .gte("scheduled_at", fromIso)
             .lte("scheduled_at", toIso)
             .limit(LIST_LIMIT)
@@ -682,7 +682,7 @@ export class WorkItemService {
         ? ctx.db
             .from("daily_updates")
             .select("id, work_date, status, summary, submitted_at")
-            .eq("employee_id", targetOwnerId)
+            .eq("user_id", targetOwnerId)
             .gte("work_date", range.from)
             .lte("work_date", range.to)
             .limit(60)
@@ -907,13 +907,17 @@ export class WorkItemService {
     if (interviewRows.length > 0) {
       const candIds = [...new Set(interviewRows.map((iv) => String(iv.candidate_id)))];
       const [candRes, openingRes] = await Promise.all([
-        ctx.db.from("candidates").select("id, full_name").in("id", candIds),
+        ctx.db.from("candidates").select("id, full_name, job_opening_id").in("id", candIds),
         ctx.actor.role === "manager"
           ? ctx.db.from("job_openings").select("id, hiring_manager_id, team_id")
           : Promise.resolve({ data: [] as Row[], error: null })
       ]);
       const candNames = new Map<string, string>();
-      for (const cr of (candRes.data ?? []) as Row[]) candNames.set(String(cr.id), String(cr.full_name));
+      const candOpenings = new Map<string, string>();
+      for (const cr of (candRes.data ?? []) as Row[]) {
+        candNames.set(String(cr.id), String(cr.full_name));
+        if (cr.job_opening_id) candOpenings.set(String(cr.id), String(cr.job_opening_id));
+      }
       const allowedOpenings = new Set(
         ((openingRes.data ?? []) as Row[])
           .filter((o) => o.hiring_manager_id === ctx.actor.userId || (ctx.actor.teamId && o.team_id === ctx.actor.teamId))
@@ -921,10 +925,11 @@ export class WorkItemService {
       );
 
       for (const iv of interviewRows) {
+        const openingId = candOpenings.get(String(iv.candidate_id)) ?? "";
         if (
           ctx.actor.role === "manager" &&
           iv.interviewer_id !== ctx.actor.userId &&
-          !allowedOpenings.has(String(iv.job_opening_id))
+          !allowedOpenings.has(openingId)
         ) {
           continue;
         }

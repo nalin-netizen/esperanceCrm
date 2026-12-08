@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { WorkItemService, isValidIsoCalendarDate } from "@esperance/ba";
 import { AppError } from "@esperance/ba";
-import { handleApiError } from "@/lib/api-helpers";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { handleApiError, requireApiContext } from "@/lib/api-helpers";
 
 export async function GET(req: NextRequest) {
+  const { ctx, errorResponse } = await requireApiContext();
+  if (!ctx) return errorResponse;
   try {
-    const ctx = await requireServiceContext();
     const { searchParams } = new URL(req.url);
     const from = searchParams.get("from")?.trim() ?? "";
     const to = searchParams.get("to")?.trim() ?? "";
