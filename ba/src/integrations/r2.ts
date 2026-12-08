@@ -1,0 +1,181 @@
+import crypto from "node:crypto";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { getServerEnv, SIGNED_URL_TTL_SECONDS } from "@ba/config";
+import type { StorageBucketScope } from "@ba/types";
+import { AppError } from "@ba/utils";
+
+const ALLOWED_MIME_TYPES = new Set([
+  "application/pdf",
+  "text/csv",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "image/png",
+  "image/jpeg"
+]);
+
+const EXTENSION_MIME_ALLOWLIST: Record<string, Set<string>> = {
+  ".pdf": new Set(["application/pdf"]),
+  ".csv": new Set(["text/csv", "application/vnd.ms-excel", "text/plain"]),
+  ".xls": new Set(["application/vnd.ms-excel"]),
+  ".xlsx": new Set(["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]),
+  ".png": new Set(["image/png"]),
+  ".jpg": new Set(["image/jpeg"]),
+  ".jpeg": new Set(["image/jpeg"])
+};
+
+const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+
+export function isR2Configured(): boolean {
+  const env = getServerEnv();
+  return Boolean(env.R2_ACCOUNT_ID && env.R2_ACCESS_KEY_ID && env.R2_SECRET_ACCESS_KEY);
+}
+
+function getR2Client(): S3Client {
+  const env = getServerEnv();
+  if (!env.R2_ACCOUNT_ID || !env.R2_ACCESS_KEY_ID || !env.R2_SECRET_ACCESS_KEY) {
+    throw new AppError("R2_UNCONFIGURED", "Cloudflare R2 storage credentials are not configured.", 503);
+  }
+  return new S3Client({
+    region: "auto",
+    endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY
+    }
+  });
+}
+
+export function resolveBucketName(scope: StorageBucketScope): string {
+  const env = getServerEnv();
+  return scope === "hr_confidential" ? env.R2_HR_BUCKET : env.R2_PRIVATE_BUCKET;
+}
+
+export function validateUploadMetadata(input: {
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+}): void {
+  if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0 || input.sizeBytes > MAX_FILE_SIZE_BYTES) {
+    throw new AppError(
+      "FILE_TOO_LARGE",
+      `File size must be between 1 byte and ${MAX_FILE_SIZE_BYTES / (1024 * 1024)} MB.`,
+      400
+    );
+  }
+  if (!ALLOWED_MIME_TYPES.has(input.mimeType)) {
+    throw new AppError(
+      "UNSUPPORTED_FILE_TYPE",
+      `MIME type "${input.mimeType}" is not permitted.`,
+      400
+    );
+  }
+  const safeName = input.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+  if (!safeName || safeName.startsWith(".")) {
+    throw new AppError("INVALID_FILENAME", "Invalid upload filename.", 400);
+  }
+  const extMatch = /\.([a-z0-9]+)$/i.exec(safeName);
+  const ext = extMatch ? `.${extMatch[1]!.toLowerCase()}` : "";
+  const allowedMimesForExt = EXTENSION_MIME_ALLOWLIST[ext];
+  if (!allowedMimesForExt || !allowedMimesForExt.has(input.mimeType)) {
+    throw new AppError(
+      "UNSUPPORTED_FILE_TYPE",
+      `File extension "${ext || "unknown"}" does not match MIME type "${input.mimeType}".`,
+      400
+    );
+  }
+}
+
+export function validateUploadMagicBytes(buffer: Buffer, filename: string): void {
+  if (buffer.length === 0) {
+    throw new AppError("EMPTY_FILE", "Uploaded file cannot be empty.", 400);
+  }
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".pdf")) {
+    if (buffer.subarray(0, 4).toString("ascii") !== "%PDF") {
+      throw new AppError("INVALID_FILE_CONTENT", "Invalid PDF signature.", 400);
+    }
+  } else if (lower.endsWith(".png")) {
+    if (buffer.length < 8 || buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+      throw new AppError("INVALID_FILE_CONTENT", "Invalid PNG signature.", 400);
+    }
+  } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+    if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+      throw new AppError("INVALID_FILE_CONTENT", "Invalid JPEG signature.", 400);
+    }
+  } else if (lower.endsWith(".xlsx")) {
+    if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      throw new AppError("INVALID_FILE_CONTENT", "Corrupted or spoofed XLSX file.", 400);
+    }
+  } else if (lower.endsWith(".xls")) {
+    if (buffer.length < 4 || buffer[0] !== 0xd0 || buffer[1] !== 0xcf || buffer[2] !== 0x11 || buffer[3] !== 0xe0) {
+      throw new AppError("INVALID_FILE_CONTENT", "Corrupted or spoofed XLS file.", 400);
+    }
+  } else if (lower.endsWith(".csv")) {
+    if (buffer.includes(0x00)) {
+      throw new AppError("INVALID_FILE_CONTENT", "Binary NUL bytes detected inside CSV upload.", 400);
+    }
+  }
+}
+
+export function generateServerObjectKey(input: {
+  scope: StorageBucketScope;
+  entityType: string;
+  actorId: string;
+  filename: string;
+}): string {
+  const safeName = input.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const suffix = crypto.randomUUID();
+  const datePrefix = new Date().toISOString().slice(0, 10);
+  return `${input.scope}/${input.entityType}/${datePrefix}/${input.actorId}/${suffix}-${safeName}`;
+}
+
+export async function createPresignedUploadUrl(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+  mimeType: string;
+  sizeBytes: number;
+}): Promise<{ uploadUrl: string; expiresInSeconds: number }> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  const command = new PutObjectCommand({
+    Bucket: bucket,
+    Key: input.objectKey,
+    ContentType: input.mimeType,
+    ContentLength: input.sizeBytes
+  });
+  const uploadUrl = await getSignedUrl(client, command, { expiresIn: SIGNED_URL_TTL_SECONDS });
+  return { uploadUrl, expiresInSeconds: SIGNED_URL_TTL_SECONDS };
+}
+
+export async function createPresignedDownloadUrl(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+  downloadFilename?: string;
+}): Promise<{ downloadUrl: string; expiresInSeconds: number }> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  const command = new GetObjectCommand({
+    Bucket: bucket,
+    Key: input.objectKey,
+    ResponseContentDisposition: input.downloadFilename
+      ? `attachment; filename="${input.downloadFilename.replace(/"/g, "")}"`
+      : undefined
+  });
+  const downloadUrl = await getSignedUrl(client, command, { expiresIn: SIGNED_URL_TTL_SECONDS });
+  return { downloadUrl, expiresInSeconds: SIGNED_URL_TTL_SECONDS };
+}
+
+export async function verifyUploadedObjectExists(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+}): Promise<{ exists: boolean; contentLength?: number }> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  try {
+    const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: input.objectKey }));
+    return { exists: true, contentLength: head.ContentLength };
+  } catch {
+    return { exists: false };
+  }
+}

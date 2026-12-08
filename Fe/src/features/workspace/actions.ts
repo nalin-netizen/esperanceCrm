@@ -1,0 +1,148 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { ROLE_DASHBOARD_PATHS, WorkItemService, type WorkItemListKey } from "@esperance/ba";
+import { requireServiceContext } from "@/lib/supabase/server";
+import { runAction } from "@/lib/server-action";
+
+// Each action returns an ActionResult (see lib/action-result.ts); callers
+// unwrap it with callAction(). Authorization happens in WorkItemService
+// (owner / assigner checks) and again in Postgres RLS.
+
+function revalidateWorkspace() {
+  revalidatePath("/workspace");
+  revalidatePath("/inbox");
+  revalidatePath("/planner");
+  revalidatePath("/board");
+  for (const p of Object.values(ROLE_DASHBOARD_PATHS)) {
+    revalidatePath(p);
+  }
+}
+
+export async function createWorkItemAction(payload: Record<string, unknown>) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.create(ctx, payload);
+    revalidateWorkspace();
+    return item;
+  });
+}
+
+export async function updateWorkItemAction(itemId: string, payload: Record<string, unknown>) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.update(ctx, itemId, payload);
+    revalidateWorkspace();
+    return item;
+  });
+}
+
+export async function moveWorkItemAction(
+  itemId: string,
+  payload: { expectedVersion: number; listKey: string; position: number; customListId?: string | null }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.move(ctx, itemId, payload);
+    revalidateWorkspace();
+    return item;
+  });
+}
+
+export async function reschedulePlannerEntryAction(payload: {
+  kind: "task" | "event" | "meeting" | "follow_up" | "commercial" | "interview";
+  id: string;
+  date: string;
+  time?: string | null;
+  endTime?: string | null;
+}) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await WorkItemService.reschedulePlannerEntry(ctx, payload);
+    revalidateWorkspace();
+    revalidatePath("/meetings");
+    revalidatePath("/leads");
+    revalidatePath("/deals");
+    revalidatePath("/hr");
+    return res;
+  });
+}
+
+export async function updateWorkspacePreferencesAction(payload: Record<string, unknown>) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const prefs = await WorkItemService.updatePreferences(ctx, payload);
+    revalidateWorkspace();
+    return prefs;
+  });
+}
+
+export async function migrateBoardColumnAction(payload: {
+  fromCustomListId: string;
+  targetListKey: WorkItemListKey;
+  targetCustomListId?: string | null;
+}) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const moved = await WorkItemService.migrateCustomColumn(
+      ctx,
+      payload.fromCustomListId,
+      payload.targetListKey,
+      payload.targetCustomListId
+    );
+    revalidateWorkspace();
+    return moved;
+  });
+}
+
+export async function setWorkItemArchivedAction(itemId: string, archived: boolean) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.setArchived(ctx, itemId, archived);
+    revalidateWorkspace();
+    return item;
+  });
+}
+
+export async function archiveCompletedWorkItemsAction() {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const count = await WorkItemService.archiveCompleted(ctx);
+    revalidateWorkspace();
+    return count;
+  });
+}
+
+export async function getWorkItemDetailAction(itemId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const [item, activity] = await Promise.all([
+      WorkItemService.getVisible(ctx, itemId),
+      WorkItemService.listActivity(ctx, itemId)
+    ]);
+    return { item, activity };
+  });
+}
+
+export async function addWorkItemCommentAction(itemId: string, body: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return WorkItemService.addComment(ctx, itemId, { body });
+  });
+}
+
+export async function editWorkItemCommentAction(commentId: string, body: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    await WorkItemService.editComment(ctx, commentId, { body });
+    return true;
+  });
+}
+
+export async function deleteWorkItemCommentAction(commentId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    await WorkItemService.deleteComment(ctx, commentId);
+    return true;
+  });
+}

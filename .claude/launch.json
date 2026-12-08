@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "eos-fe-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "Fe", "run", "dev"],
+      "port": 3000
+    },
+    {
+      "name": "eos-fe-verify",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set NEXT_DIST_DIR=.next-verify&& npm --prefix Fe run dev -- -p 3002"],
+      "port": 3002,
+      "autoPort": false
+    }
+  ]
+}

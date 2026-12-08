@@ -1,0 +1,73 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { ActorContext } from "@ba/types";
+import { AppError } from "@ba/utils";
+import { uuidSchema } from "@ba/validation";
+
+export interface ServiceContext {
+  actor: ActorContext;
+  db: SupabaseClient;
+  ipAddress?: string;
+  userAgent?: string;
+}
+
+/**
+ * Upper bound for list screens that are not paginated yet (kanban, HR, onboarding).
+ * Explicit and below PostgREST's 1,000-row max so truncation is deliberate.
+ */
+export const LIST_LIMIT = 500;
+
+export function assertValidUuid(value: string, label = "record"): string {
+  const parsed = uuidSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new AppError("VALIDATION_ERROR", `Invalid ${label} identifier.`, 400);
+  }
+  return parsed.data;
+}
+
+export function assertValidOptionalUuid(value: string | null | undefined, label = "record"): string | undefined {
+  if (!value) return undefined;
+  return assertValidUuid(value, label);
+}
+
+export function assertValidIsoTimestamp(value: string | null | undefined, label = "timestamp"): Date | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    throw new AppError("VALIDATION_ERROR", `Invalid ${label}.`, 400);
+  }
+  return parsed;
+}
+
+/**
+ * Resolves all profile IDs belonging to the actor's team (always including the actor).
+ * Used when a "team"-scoped role (e.g. manager) lists records in tables without a direct team_id column.
+ */
+export async function getTeamMemberIds(ctx: ServiceContext): Promise<string[]> {
+  if (!ctx.actor.teamId) return [ctx.actor.userId];
+  const res = await ctx.db.from("profiles").select("id").eq("team_id", ctx.actor.teamId);
+  if (res.error) {
+    throw new AppError("DATABASE_ERROR", "Unable to resolve team members.", 500, res.error.message);
+  }
+  const ids = new Set<string>((res.data ?? []).map((p) => String((p as { id: unknown }).id)));
+  ids.add(ctx.actor.userId);
+  return Array.from(ids);
+}
+
+export function unwrapSupabaseError<T>(
+  result: { data: T | null; error: { message: string; code?: string } | null },
+  fallbackMessage: string
+): T {
+  if (result.error) {
+    if (result.error.code === "23505") {
+      throw new AppError("CONFLICT", "A conflicting record already exists.", 409);
+    }
+    if (result.error.code === "42501") {
+      throw new AppError("FORBIDDEN", "Database access policy denied this operation.", 403);
+    }
+    throw new AppError("DATABASE_ERROR", fallbackMessage, 500, result.error.message);
+  }
+  if (result.data === null) {
+    throw new AppError("NOT_FOUND", fallbackMessage, 404);
+  }
+  return result.data;
+}

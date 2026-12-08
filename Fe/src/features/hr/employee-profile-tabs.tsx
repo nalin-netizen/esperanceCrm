@@ -1,0 +1,202 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { BarChart3, ClipboardCheck, Clock } from "lucide-react";
+import {
+  formatDate,
+  humanizeValue,
+  ROLE_LABELS,
+  routes,
+  type AppRole
+} from "@esperance/ba/shared";
+import { StatusBadge } from "@/components/shared/kpi-card";
+import { AvailabilityBadge, PresenceBadge, WorkLocationBadge } from "@/components/shared/attendance-presence";
+import { ButtonLink } from "@/components/ui/button-link";
+import { Card, CardContent, tabButtonClass } from "@/components/ui/primitives";
+
+const EMP_TABS = [
+  "Overview",
+  "Attendance",
+  "Performance",
+  "Daily Reports",
+  "Documents",
+  "Personal Information",
+  "Edit Employee"
+] as const;
+type EmpTab = (typeof EMP_TABS)[number];
+
+/** `?tab=` values, so a tab can be linked to directly. */
+const TAB_PARAMS: Record<string, EmpTab> = {
+  overview: "Overview",
+  attendance: "Attendance",
+  performance: "Performance",
+  "daily-reports": "Daily Reports",
+  documents: "Documents",
+  personal: "Personal Information",
+  edit: "Edit Employee"
+};
+
+export function EmployeeProfileTabs({
+  employee,
+  canReadPrivate,
+  canReadDocs,
+  canReadAttendance,
+  isAdmin,
+  isSelf,
+  teamName,
+  manager,
+  liveStatus,
+  attendanceSlot,
+  documentsSlot,
+  privateInfoSlot,
+  editSlot
+}: {
+  employee: Record<string, unknown>;
+  canReadPrivate: boolean;
+  canReadDocs: boolean;
+  canReadAttendance?: boolean;
+  isAdmin: boolean;
+  isSelf: boolean;
+  teamName: string | null;
+  manager: { name: string; href: string } | null;
+  liveStatus?: { presenceStatus: string; workLocation: string; availabilityStatus: string } | null;
+  attendanceSlot?: React.ReactNode;
+  documentsSlot?: React.ReactNode;
+  privateInfoSlot?: React.ReactNode;
+  editSlot?: React.ReactNode;
+}) {
+  const searchParams = useSearchParams();
+  const requestedTab = TAB_PARAMS[searchParams.get("tab") ?? ""];
+  const [tab, setTab] = React.useState<EmpTab>(requestedTab ?? "Overview");
+  // Follow ?tab= links (e.g. the header's Edit Employee button) on the same page.
+  React.useEffect(() => {
+    if (requestedTab) setTab(requestedTab);
+  }, [requestedTab]);
+
+  const visibleTabs = EMP_TABS.filter((t) => {
+    if (t === "Attendance") return Boolean(canReadAttendance || isSelf);
+    if (t === "Personal Information") return canReadPrivate;
+    if (t === "Documents") return canReadDocs;
+    if (t === "Edit Employee") return isAdmin;
+    return true;
+  });
+  const activeTab: EmpTab = visibleTabs.includes(tab) ? tab : "Overview";
+  const firstName = String(employee.full_name || "").split(" ")[0] || "this employee";
+
+  return (
+    <div className="space-y-4">
+      <div role="tablist" aria-label="Employee profile sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
+        {visibleTabs.map((t) => (
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === t}
+            onClick={() => setTab(t)}
+            className={tabButtonClass(activeTab === t)}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      <Card>
+        <CardContent className="p-5 text-sm">
+          {activeTab === "Overview" ? (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <section aria-labelledby="emp-contact">
+                <h2 id="emp-contact" className="mb-3 text-sm font-semibold text-foreground">Contact</h2>
+                <dl className="space-y-2.5">
+                  <Detail label="Employee ID"><span className="font-mono font-semibold">{String(employee.employee_code)}</span></Detail>
+                  <Detail label="Full Name">{String(employee.full_name)}</Detail>
+                  <Detail label="Work Email">{String(employee.email)}</Detail>
+                  <Detail label="Phone Number">{String(employee.phone || "Not added")}</Detail>
+                </dl>
+              </section>
+              <section aria-labelledby="emp-employment">
+                <h2 id="emp-employment" className="mb-3 text-sm font-semibold text-foreground">Employment</h2>
+                <dl className="space-y-2.5">
+                  <Detail label="Role">{ROLE_LABELS[employee.role as AppRole] ?? humanizeValue(String(employee.role))}</Detail>
+                  <Detail label="Department">{String(employee.department || "Not set")}</Detail>
+                  <Detail label="Designation">{String(employee.designation || "Not set")}</Detail>
+                  <Detail label="Team">{teamName ?? (employee.team_id ? "Not available" : "No team")}</Detail>
+                  <Detail label="Reporting Manager">
+                    {manager ? (
+                      <Link href={manager.href} className="font-medium text-primary hover:underline">{manager.name}</Link>
+                    ) : employee.reporting_manager_id ? (
+                      "Not available"
+                    ) : (
+                      "None"
+                    )}
+                  </Detail>
+                  <Detail label="Joining Date">{formatDate(employee.joining_date as string | null)}</Detail>
+                  <Detail label="Employment Status"><StatusBadge value={String(employee.employment_status)} domain="employee" /></Detail>
+                  {liveStatus ? (
+                    <>
+                      <Detail label="Presence"><PresenceBadge value={liveStatus.presenceStatus} /></Detail>
+                      <Detail label="Work Location"><WorkLocationBadge value={liveStatus.workLocation} /></Detail>
+                      <Detail label="Availability"><AvailabilityBadge value={liveStatus.availabilityStatus} /></Detail>
+                    </>
+                  ) : null}
+                  {employee.exit_date ? <Detail label="Exit Date">{formatDate(String(employee.exit_date))}</Detail> : null}
+                </dl>
+              </section>
+            </div>
+          ) : null}
+
+          {activeTab === "Attendance" ? (
+            attendanceSlot ?? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-secondary-foreground">
+                  View detailed daily check-ins, work hours, breaks, and session logs.
+                </p>
+                <ButtonLink href={isSelf ? routes.myAttendance : routes.adminAttendance} variant="outline" size="sm">
+                  <Clock className="h-4 w-4" /> Open Attendance
+                </ButtonLink>
+              </div>
+            )
+          ) : null}
+
+          {activeTab === "Performance" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-secondary-foreground">
+                {isSelf ? "Your" : `${firstName}'s`} targets, achievements and work counts are on the Performance page.
+              </p>
+              <ButtonLink href={routes.performance} variant="outline" size="sm">
+                <BarChart3 className="h-4 w-4" /> Open Performance
+              </ButtonLink>
+            </div>
+          ) : null}
+
+          {activeTab === "Daily Reports" ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-secondary-foreground">
+                {isSelf ? "Your daily reports are" : `Daily reports from ${firstName} are`} on the Daily Reports page.
+              </p>
+              <ButtonLink href={routes.dailyReports} variant="outline" size="sm">
+                <ClipboardCheck className="h-4 w-4" /> Open Daily Reports
+              </ButtonLink>
+            </div>
+          ) : null}
+
+          {activeTab === "Documents" ? documentsSlot ?? null : null}
+
+          {activeTab === "Personal Information" ? privateInfoSlot ?? null : null}
+
+          {activeTab === "Edit Employee" && isAdmin ? editSlot ?? null : null}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Detail({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 break-words text-foreground">{children}</dd>
+    </div>
+  );
+}

@@ -1,0 +1,366 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-header: var(--header);
+}
+
+:root {
+  color-scheme: light;
+
+  /* Light Mode Base Surfaces */
+  --background: #F7F9F6;
+  --foreground: #18212F;
+  --card: #FFFFFF;
+  --card-foreground: #18212F;
+  --elevated: #FFFFFF;
+  --popover: #FFFFFF;
+  --popover-foreground: #18212F;
+  --sidebar: #FFFFFF;
+  --header: #FFFFFF;
+
+  /* Esperance Brand Identity */
+  --brand-green: #8BC53F;
+  --primary: #477A19;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #386313;
+  --brand: #386313;
+  --brand-bg: #E8F2DA;
+  --brand-border: #C5E0A5;
+  --brand-surface: #F0F7E7;
+  --brand-hover: #DCECC8;
+
+  --secondary: #18212F;
+  --secondary-foreground: #475569;
+  --muted: #F1F5EE;
+  --muted-foreground: #64748B;
+
+  --accent: #E8F2DA;
+  --accent-foreground: #386313;
+  --hover-bg: #F1F5EE;
+
+  --border: #E2E7E0;
+  --border-strong: #CBD5C8;
+  --input: #FFFFFF;
+  --ring: #477A19;
+
+  --table-hover: #F1F5EE;
+  --table-selected: #E8F2DA;
+  --overlay-backdrop: rgba(24, 33, 47, 0.42);
+  --skeleton: #E5EAE2;
+
+  /* Centralized Semantic Tokens — Light Mode (WCAG AA Verified >= 4.5:1) */
+  --success: #15803D;
+  --success-foreground: #FFFFFF;
+  --success-bg: #DCFCE7;
+  --success-border: #BBF7D0;
+  --success-hover: #BBF7D0;
+
+  --info: #1D4ED8;
+  --info-foreground: #FFFFFF;
+  --info-bg: #DBEAFE;
+  --info-border: #BFDBFE;
+  --info-hover: #BFDBFE;
+
+  --warning: #854D0E;
+  --warning-foreground: #FFFFFF;
+  --warning-bg: #FEF9C3;
+  --warning-border: #FDE68A;
+  --warning-hover: #FEF08A;
+
+  --danger: #B91C1C;
+  --danger-foreground: #FFFFFF;
+  --danger-bg: #FEE2E2;
+  --danger-border: #FECACA;
+  --danger-hover: #FECACA;
+
+  --neutral: #475569;
+  --neutral-bg: #F1F5F9;
+  --neutral-border: #E2E8F0;
+  --neutral-hover: #E2E8F0;
+
+  --purple: #6D28D9;
+  --purple-bg: #EDE9FE;
+  --purple-border: #DDD6FE;
+  --purple-hover: #DDD6FE;
+
+  --orange: #C2410C;
+  --orange-bg: #FFEDD5;
+  --orange-border: #FED7AA;
+  --orange-hover: #FED7AA;
+
+  --cyan: #0E7490;
+  --cyan-bg: #CFFAFE;
+  --cyan-border: #A5F3FC;
+  --cyan-hover: #A5F3FC;
+
+  --emerald: #047857;
+  --emerald-bg: #D1FAE5;
+  --emerald-border: #A7F3D0;
+  --emerald-hover: #A7F3D0;
+
+  --pink: #BE185D;
+  --pink-bg: #FCE7F3;
+  --pink-border: #FBCFE8;
+  --pink-hover: #FBCFE8;
+
+  --indigo: #4338CA;
+  --indigo-bg: #E0E7FF;
+  --indigo-border: #C7D2FE;
+  --indigo-hover: #C7D2FE;
+
+  --teal: #0F766E;
+  --teal-bg: #CCFBF1;
+  --teal-border: #99F6E4;
+  --teal-hover: #99F6E4;
+
+  --violet: #6D28D9;
+  --violet-bg: #F3E8FF;
+  --violet-border: #E9D5FF;
+  --violet-hover: #E9D5FF;
+
+  --rose: #BE123C;
+  --rose-bg: #FFE4E6;
+  --rose-border: #FECDD3;
+  --rose-hover: #FECDD3;
+
+  /* Centralized Chart Palette */
+  --chart-1: #477A19;
+  --chart-2: #1D4ED8;
+  --chart-3: #6D28D9;
+  --chart-4: #0E7490;
+  --chart-5: #C2410C;
+  --chart-won: #15803D;
+  --chart-lost: #B91C1C;
+  --chart-warning: #A16207;
+  --chart-info: #1D4ED8;
+  --chart-purple: #6D28D9;
+  --chart-cyan: #0E7490;
+  --chart-neutral: #64748B;
+  --auth-arc-fill: #EDF3E4;
+  --auth-arc-stroke: #E2ECD4;
+
+  /* Performance classification tokens (aliases of the semantic palette, so
+     light/dark both follow automatically). Never hardcode these colours. */
+  --perf-exceptional: var(--emerald);
+  --perf-exceptional-bg: var(--emerald-bg);
+  --perf-exceptional-border: var(--emerald-border);
+  --perf-achieved: var(--success);
+  --perf-achieved-bg: var(--success-bg);
+  --perf-achieved-border: var(--success-border);
+  --perf-on-track: var(--info);
+  --perf-on-track-bg: var(--info-bg);
+  --perf-on-track-border: var(--info-border);
+  --perf-needs-attention: var(--warning);
+  --perf-needs-attention-bg: var(--warning-bg);
+  --perf-needs-attention-border: var(--warning-border);
+  --perf-below-target: var(--orange);
+  --perf-below-target-bg: var(--orange-bg);
+  --perf-below-target-border: var(--orange-border);
+  --perf-critical: var(--danger);
+  --perf-critical-bg: var(--danger-bg);
+  --perf-critical-border: var(--danger-border);
+  --perf-unknown: var(--neutral);
+  --perf-unknown-bg: var(--neutral-bg);
+  --perf-unknown-border: var(--border);
+  --perf-expected-marker: var(--foreground);
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(24, 33, 47, 0.04);
+  --shadow-sm: 0 2px 8px rgba(24, 33, 47, 0.06);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Dark Mode Base Surfaces */
+  --background: #101411;
+  --foreground: #F1F5F0;
+  --card: #191E1A;
+  --card-foreground: #F1F5F0;
+  --elevated: #222923;
+  --popover: #222923;
+  --popover-foreground: #F1F5F0;
+  --sidebar: #151A16;
+  --header: #191E1A;
+
+  /* Esperance Brand Identity (Dark Mode) */
+  --brand-green: #8BC53F;
+  --primary: #A9D779;
+  --primary-foreground: #14200E;
+  --primary-hover: #B9E38D;
+  --brand: #B5DF91;
+  --brand-bg: #243419;
+  --brand-border: #395228;
+  --brand-surface: #1B2714;
+  --brand-hover: #2E4220;
+
+  --secondary: #2B352C;
+  --secondary-foreground: #C0CAC1;
+  --muted: #202621;
+  --muted-foreground: #A4ADA5;
+
+  --accent: #243419;
+  --accent-foreground: #B5DF91;
+  --hover-bg: #252E26;
+
+  --border: #303A31;
+  --border-strong: #3E4B40;
+  --input: #202621;
+  --ring: #A9D779;
+
+  --table-hover: #252E26;
+  --table-selected: #243419;
+  --overlay-backdrop: rgba(8, 12, 9, 0.68);
+  --skeleton: #252E26;
+
+  /* Centralized Semantic Tokens — Dark Mode (WCAG AA Verified >= 6.4:1) */
+  --success: #86EFAC;
+  --success-foreground: #052E16;
+  --success-bg: #14532D;
+  --success-border: #166534;
+  --success-hover: #166534;
+
+  --info: #93C5FD;
+  --info-foreground: #0B193E;
+  --info-bg: #172554;
+  --info-border: #1E3A8A;
+  --info-hover: #1E3A8A;
+
+  --warning: #FDE047;
+  --warning-foreground: #2A1604;
+  --warning-bg: #422006;
+  --warning-border: #713F12;
+  --warning-hover: #582C09;
+
+  --danger: #FCA5A5;
+  --danger-foreground: #2A0A0B;
+  --danger-bg: #450A0A;
+  --danger-border: #7F1D1D;
+  --danger-hover: #5F1010;
+
+  --neutral: #CBD5E1;
+  --neutral-bg: #1E293B;
+  --neutral-border: #334155;
+  --neutral-hover: #334155;
+
+  --purple: #C4B5FD;
+  --purple-bg: #2E1065;
+  --purple-border: #4C1D95;
+  --purple-hover: #3F1688;
+
+  --orange: #FDBA74;
+  --orange-bg: #431407;
+  --orange-border: #7C2D12;
+  --orange-hover: #5D1D0B;
+
+  --cyan: #67E8F9;
+  --cyan-bg: #083344;
+  --cyan-border: #155E75;
+  --cyan-hover: #0E475C;
+
+  --emerald: #6EE7B7;
+  --emerald-bg: #022C22;
+  --emerald-border: #065F46;
+  --emerald-hover: #044637;
+
+  --pink: #F9A8D4;
+  --pink-bg: #500724;
+  --pink-border: #831843;
+  --pink-hover: #690C32;
+
+  --indigo: #A5B4FC;
+  --indigo-bg: #1E1B4B;
+  --indigo-border: #312E81;
+  --indigo-hover: #292567;
+
+  --teal: #5EEAD4;
+  --teal-bg: #042F2E;
+  --teal-border: #115E59;
+  --teal-hover: #0A4643;
+
+  --violet: #DDD6FE;
+  --violet-bg: #2E1065;
+  --violet-border: #5B21B6;
+  --violet-hover: #42178D;
+
+  --rose: #FDA4AF;
+  --rose-bg: #4C0519;
+  --rose-border: #881337;
+  --rose-hover: #690A26;
+
+  /* Centralized Chart Palette (Dark Mode) */
+  --chart-1: #A9D779;
+  --chart-2: #93C5FD;
+  --chart-3: #C4B5FD;
+  --chart-4: #67E8F9;
+  --chart-5: #FDBA74;
+  --chart-won: #86EFAC;
+  --chart-lost: #FCA5A5;
+  --chart-warning: #FDE047;
+  --chart-info: #93C5FD;
+  --chart-purple: #C4B5FD;
+  --chart-cyan: #67E8F9;
+  --chart-neutral: #94A3B8;
+  --auth-arc-fill: #171E18;
+  --auth-arc-stroke: #242E25;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+* {
+  border-color: var(--border);
+}
+
+/*
+ * The root stays at the browser default (16px) so the Tailwind rem scale is
+ * exact: text-sm = 14px, text-xs = 12px, h-9 = 36px. Body copy is 14px.
+ * (Setting 14px on <html> shrank every rem size to 87.5%.)
+ */
+html,
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  font-size: 0.875rem;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
