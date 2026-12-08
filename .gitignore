@@ -10,6 +10,8 @@
 node_modules/
 .next/
 .next-*/
+.open-next/
+.wrangler/
 out/
 dist/
 coverage/
