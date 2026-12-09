@@ -26,10 +26,9 @@ import {
   AttendanceStatusBadge,
   AvailabilityBadge,
   EmployeeAvatar,
-  formatIstTimeLabel,
-  formatMinutesLabel,
   WorkLocationBadge
 } from "@/components/shared/attendance-presence";
+import { formatIstTimeLabel, formatMinutesLabel } from "@/lib/utils";
 import { FormSkeleton, ListCardSkeleton } from "@/components/skeletons";
 import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";

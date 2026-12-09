@@ -9,26 +9,9 @@ import type {
   WorkLocationStatus
 } from "@esperance/ba/shared-core";
 import { StatusBadge } from "@/components/shared/kpi-card";
-import { cn } from "@/lib/utils";
+import { cn, formatIstTimeLabel, formatMinutesLabel } from "@/lib/utils";
 
-export function formatMinutesLabel(minutes: number | null | undefined): string {
-  const safe = Math.max(0, Math.round(Number(minutes ?? 0)));
-  const h = Math.floor(safe / 60);
-  const m = safe % 60;
-  return `${h}h ${String(m).padStart(2, "0")}m`;
-}
-
-export function formatIstTimeLabel(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return new Intl.DateTimeFormat("en-IN", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true
-  }).format(d);
-}
+export { formatIstTimeLabel, formatMinutesLabel };
 
 const PRESENCE_DOT_STYLES: Record<PresenceStatus, string> = {
   online: "bg-[var(--success)] ring-[var(--card)]",
