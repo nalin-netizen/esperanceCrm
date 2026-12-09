@@ -36,6 +36,7 @@ export interface MyAttendanceViewProps {
     }>;
   };
   initialSessions: Array<Record<string, unknown>>;
+  leaveTypes?: Array<{ code: string; name: string }>;
 }
 
 export function MyAttendanceView({
@@ -46,7 +47,8 @@ export function MyAttendanceView({
   initialCorrections,
   initialHolidays,
   initialRegister,
-  initialSessions
+  initialSessions,
+  leaveTypes
 }: MyAttendanceViewProps) {
   const router = useRouter();
   const [tab, setTab] = React.useState<TabKey>("today");
@@ -473,12 +475,20 @@ export function MyAttendanceView({
                 <div className="grid gap-3 sm:grid-cols-2">
                   <FormField label="Leave Type" htmlFor="lv-type">
                     <SelectNative id="lv-type" value={leaveType} onChange={(e) => setLeaveType(e.target.value as LeaveType)}>
-                      <option value="casual">Casual Leave</option>
-                      <option value="sick">Sick Leave</option>
-                      <option value="earned">Earned Leave</option>
-                      <option value="compensatory">Compensatory Off</option>
-                      <option value="optional_holiday">Optional Holiday</option>
-                      <option value="unpaid">Unpaid Leave</option>
+                      {leaveTypes && leaveTypes.length > 0 ? (
+                        leaveTypes.map((lt) => (
+                          <option key={lt.code} value={lt.code}>{lt.name}</option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="casual">Casual Leave</option>
+                          <option value="sick">Sick Leave</option>
+                          <option value="earned">Earned Leave</option>
+                          <option value="compensatory">Compensatory Off</option>
+                          <option value="optional_holiday">Optional Holiday</option>
+                          <option value="unpaid">Unpaid Leave</option>
+                        </>
+                      )}
                     </SelectNative>
                   </FormField>
                   <FormField label="Half Day?" htmlFor="lv-half">

@@ -150,6 +150,7 @@ export class FileService {
   }
 
   static async requestDownloadUrl(ctx: ServiceContext, fileId: string) {
+    assertActiveActor(ctx.actor);
     assertValidUuid(fileId, "file");
     const fileRes = await ctx.db.from("files").select("*").eq("id", fileId).single();
     const file = unwrapSupabaseError(fileRes, "File not found or inaccessible");
@@ -172,12 +173,23 @@ export class FileService {
         }
       } else if (file.entity_type === "employee_avatar") {
         assertActiveActor(ctx.actor);
-        if (
-          file.owner_id !== ctx.actor.userId &&
-          file.entity_id !== ctx.actor.userId &&
-          !canPerform(ctx.actor, "employee:read_directory")
-        ) {
-          throw new AppError("FORBIDDEN", "Not authorized to view this employee photograph.", 403);
+        const dirScope = getPermissionScope(ctx.actor, "employee:read_directory");
+        const isSelfFile = file.owner_id === ctx.actor.userId || file.entity_id === ctx.actor.userId;
+        if (!isSelfFile && dirScope !== "all") {
+          let allowedTeamAvatar = false;
+          if (dirScope === "team" && ctx.actor.teamId && file.entity_id) {
+            const targetRes = await ctx.db
+              .from("profiles")
+              .select("team_id")
+              .eq("id", String(file.entity_id))
+              .maybeSingle();
+            if (targetRes.data?.team_id === ctx.actor.teamId) {
+              allowedTeamAvatar = true;
+            }
+          }
+          if (!allowedTeamAvatar) {
+            throw new AppError("FORBIDDEN", "Not authorized to view this employee photograph.", 403);
+          }
         }
       } else if (file.entity_type === "candidate_resume") {
         requirePermission(ctx.actor, "hiring:read");
@@ -237,6 +249,7 @@ export class FileService {
         }
       }
       if (
+        file.entity_type !== "work_item" &&
         ctx.actor.role !== "admin" &&
         ctx.actor.role !== "ops_manager" &&
         file.owner_id !== ctx.actor.userId

@@ -116,10 +116,10 @@ export default async function ClientDetailPage({ params }: Params) {
         activities={detail.activities}
         meetings={detail.meetings}
         transfers={detail.transfers}
-        deals={detail.deals}
-        proposals={detail.proposals}
-        services={detail.services}
-        terms={detail.terms}
+        deals={canCommercial ? detail.deals : []}
+        proposals={canCommercial ? detail.proposals : []}
+        services={canCommercial ? detail.services : []}
+        terms={canCommercial ? detail.terms : []}
         canCommercial={canCommercial}
         canArchive={canArchive}
       />

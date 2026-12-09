@@ -1,4 +1,4 @@
-import { requirePermission } from "@ba/authorization";
+import { canPerform, getPermissionScope, requirePermission } from "@ba/authorization";
 import { AppError, formatInrFromPaise, generateSafeCsv } from "@ba/utils";
 import { exportReportTypeSchema } from "@ba/validation";
 import {
@@ -43,7 +43,7 @@ export class ReportService {
 
   static async getTeamLeaderboard(ctx: ServiceContext) {
     const scope = requirePermission(ctx.actor, "kpi:read");
-    const hideCommercial = ctx.actor.role === "sdr" || ctx.actor.role === "hr";
+    const hideCommercial = !canPerform(ctx.actor, "client:read_commercial");
 
     let profilesQ = ctx.db
       .from("profiles")
@@ -132,8 +132,14 @@ export class ReportService {
       }
       case "sales_stats": {
         requirePermission(ctx.actor, "kpi:read");
-        if (ctx.actor.role === "hr") {
-          throw new AppError("FORBIDDEN", "HR role cannot export commercial sales work statistics.", 403);
+        if (!canPerform(ctx.actor, "lead:read") && !canPerform(ctx.actor, "deal:read")) {
+          throw new AppError(
+            "FORBIDDEN",
+            ctx.actor.role === "hr"
+              ? "HR role cannot export commercial sales work statistics."
+              : "Your role cannot export commercial sales work statistics.",
+            403
+          );
         }
         const stats = await KPIService.getSalesWorkStats(ctx);
         const rows: Array<[string, string | number]> = [
@@ -147,7 +153,7 @@ export class ReportService {
           ["Meetings Scheduled", stats.meetingsScheduled],
           ["Meetings Attended", stats.meetingsAttended]
         ];
-        if (ctx.actor.role !== "sdr") {
+        if (canPerform(ctx.actor, "client:read_commercial")) {
           rows.push(
             ["Proposals Sent", stats.proposalsSent],
             ["Deals Won", stats.dealsWon],
@@ -344,12 +350,16 @@ export class ReportService {
         };
       }
       case "work_location": {
+        const exportScope = getPermissionScope(ctx.actor, "report:export");
         const dir = await PresenceService.getAvailabilityDirectory(ctx);
+        const visible = exportScope === "own"
+          ? dir.items.filter((i) => i.userId === ctx.actor.userId)
+          : dir.items;
         return {
           filename: `eos-work-locations-${dir.date}.csv`,
           csv: generateSafeCsv(
             ["Employee Code", "Full Name", "Role", "Presence", "Work Location", "Availability", "Checked In"],
-            dir.items.map((i) => [
+            visible.map((i) => [
               i.employeeCode,
               i.fullName,
               i.role,

@@ -6,7 +6,9 @@ import { assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./bas
 
 export class SettingsService {
   static async listSettings(ctx: ServiceContext) {
-    return cachedRefValue("ref:settings:all", 30_000, async () => {
+    assertActiveActor(ctx.actor);
+    const cacheKey = ctx.actor.role === "admin" ? "ref:settings:admin" : "ref:settings:std";
+    return cachedRefValue(cacheKey, 30_000, async () => {
       const res = await ctx.db.from("application_settings").select("*").order("key", { ascending: true });
       return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load application settings");
     });

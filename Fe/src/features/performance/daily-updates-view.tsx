@@ -14,16 +14,19 @@ import { callAction } from "@/lib/action-result";
 const DRAFT_KEY_PREFIX = "eos_daily_update_draft_";
 
 export function DailyUpdatesView({
+  userId,
   todayIst,
   autoCounts,
   updates,
   canReview
 }: {
+  userId: string;
   todayIst: string;
   autoCounts: Record<string, number>;
   updates: Array<Record<string, unknown>>;
   canReview: boolean;
 }) {
+  const draftKey = `${DRAFT_KEY_PREFIX}${userId}_${todayIst}`;
   const [saving, setSaving] = React.useState(false);
   const [reviewTargetId, setReviewTargetId] = React.useState<string | null>(null);
   const [form, setForm] = React.useState({
@@ -36,7 +39,7 @@ export function DailyUpdatesView({
 
   React.useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(`${DRAFT_KEY_PREFIX}${todayIst}`);
+      const saved = window.localStorage.getItem(draftKey);
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<typeof form>;
         setForm((prev) => ({ ...prev, ...parsed }));
@@ -44,13 +47,13 @@ export function DailyUpdatesView({
     } catch {
       // ignore
     }
-  }, [todayIst]);
+  }, [draftKey]);
 
   const updateField = (key: keyof typeof form, value: string) => {
     setForm((prev) => {
       const next = { ...prev, [key]: value };
       try {
-        window.localStorage.setItem(`${DRAFT_KEY_PREFIX}${prev.workDate}`, JSON.stringify(next));
+        window.localStorage.setItem(`${DRAFT_KEY_PREFIX}${userId}_${prev.workDate}`, JSON.stringify(next));
       } catch {
         // ignore
       }
@@ -76,7 +79,7 @@ export function DailyUpdatesView({
     try {
       await callAction(submitDailyUpdateAction(parsed.data));
       try {
-        window.localStorage.removeItem(`${DRAFT_KEY_PREFIX}${form.workDate}`);
+        window.localStorage.removeItem(`${DRAFT_KEY_PREFIX}${userId}_${form.workDate}`);
       } catch {
         // ignore
       }

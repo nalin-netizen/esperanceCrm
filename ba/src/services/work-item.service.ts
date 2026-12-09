@@ -1162,7 +1162,7 @@ export class WorkItemService {
 
     if (input.kind === "follow_up") {
       const { LeadService } = await import("./lead.service");
-      return LeadService.updateLead(ctx, id, { nextFollowUpAt: istIso });
+      return LeadService.rescheduleFollowUp(ctx, id, istIso);
     }
 
     if (input.kind === "commercial") {

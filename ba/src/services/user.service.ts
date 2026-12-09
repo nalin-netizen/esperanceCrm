@@ -622,12 +622,15 @@ export class UserService {
     }
     const updates = parsed.data;
 
-    if (targetUserId === ctx.actor.userId && updates.role && updates.role !== "admin") {
-      throw new AppError("INVALID_OPERATION", "You cannot remove Admin privileges from your own active account.", 400);
-    }
-
     const beforeRes = await ctx.db.from("profiles").select("*").eq("id", targetUserId).single();
     const before = unwrapSupabaseError(beforeRes, "Employee not found");
+
+    if (targetUserId === ctx.actor.userId && updates.role && updates.role !== before.role) {
+      if (before.role === "admin" && updates.role !== "admin") {
+        throw new AppError("INVALID_OPERATION", "You cannot remove Admin privileges from your own active account.", 400);
+      }
+      throw new AppError("INVALID_OPERATION", "Employees cannot modify their own role.", 400);
+    }
 
     // Circular reporting hierarchy guard (max depth 10)
     if (updates.reportingManagerId) {
@@ -728,14 +731,23 @@ export class UserService {
     } else {
       try {
         const adminDb = createServiceRoleSupabaseClient();
-        await adminDb.auth.admin.updateUserById(targetUserId, {
+        const banRes = await adminDb.auth.admin.updateUserById(targetUserId, {
           ban_duration: isDeactivating ? "876000h" : "none"
         });
-        if (isDeactivating) {
-          await adminDb.rpc("rpc_revoke_user_sessions", { p_user_id: targetUserId });
+        if (banRes.error) {
+          throw new AppError("AUTH_REVOKE_ERROR", "Unable to update authentication lock status.", 502, banRes.error.message);
         }
-      } catch {
-        // Service-role unavailable in isolated unit tests
+        if (isDeactivating) {
+          const revRes = await adminDb.rpc("rpc_revoke_user_sessions", { p_user_id: targetUserId });
+          if (revRes.error) {
+            throw new AppError("SESSION_REVOKE_ERROR", "Employee deactivated but active session revocation failed.", 502, revRes.error.message);
+          }
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        if (!process.env.VITEST) {
+          throw new AppError("AUTH_REVOKE_ERROR", "Unable to revoke employee authentication sessions.", 502);
+        }
       }
     }
 

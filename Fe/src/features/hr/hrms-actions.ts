@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import {
   CompanySettingsService,
+  FileService,
   HrLettersAndPoliciesService,
   HrLifecycleService,
   HrOnboardingService,
@@ -173,7 +174,7 @@ export async function verifyAndRegisterHrDocumentAction(payload: {
 }) {
   return runAction(async () => {
     const ctx = await requireServiceContext();
-    await ctx.db.from("files").update({ status: "verified" }).eq("id", payload.fileId);
+    await FileService.verifyUpload(ctx, payload.fileId);
     const res = payload.replaceDocumentId
       ? await HRService.replaceEmployeeDocumentVersion(ctx, payload.replaceDocumentId, {
           r2FileKey: payload.r2FileKey,

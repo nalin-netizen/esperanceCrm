@@ -35,15 +35,8 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    ".next-e2e-att/types/**/*.ts",
-    ".next-e2e-pb/types/**/*.ts",
-    ".next-e2e-snap/types/**/*.ts",
-    ".next-e2e-wf/types/**/*.ts",
-    ".next-e2e/types/**/*.ts",
-    ".next-verify-build/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts",
-    ".next-build/types/**/*.ts"
+    "next-env.d.ts"
   ],
   "exclude": [
     "node_modules"

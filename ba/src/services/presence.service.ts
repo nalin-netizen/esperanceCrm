@@ -424,6 +424,7 @@ export class PresenceService {
     ctx: ServiceContext,
     userIds: string[]
   ): Promise<Record<string, EmployeeStatusSnapshot>> {
+    requirePermission(ctx.actor, "availability:read");
     const cleanIds = [...new Set(userIds.filter(Boolean))];
     if (cleanIds.length === 0) return {};
     const nowMs = Date.now();

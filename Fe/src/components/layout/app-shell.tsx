@@ -97,7 +97,7 @@ interface SearchResultPayload {
 }
 
 const SIDEBAR_STORAGE_KEY = "eos_sidebar_collapsed";
-const RECENT_SEARCHES_KEY = "eos_recent_searches";
+const RECENT_SEARCHES_KEY_PREFIX = "eos_recent_searches_";
 
 export function AppShell({
   actor,
@@ -137,16 +137,18 @@ export function AppShell({
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [profileOpen]);
 
+  const recentSearchesKey = `${RECENT_SEARCHES_KEY_PREFIX}${actor.userId}`;
+
   React.useEffect(() => {
     try {
       const savedCollapsed = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
       if (savedCollapsed === "true") setCollapsed(true);
-      const savedRecent = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+      const savedRecent = window.localStorage.getItem(recentSearchesKey);
       if (savedRecent) setRecentSearches(JSON.parse(savedRecent) as string[]);
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [recentSearchesKey]);
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -207,7 +209,7 @@ export function AppShell({
     const next = [cleaned, ...recentSearches.filter((t) => t !== cleaned)].slice(0, 5);
     setRecentSearches(next);
     try {
-      window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      window.localStorage.setItem(recentSearchesKey, JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -215,6 +217,16 @@ export function AppShell({
 
   const handleLogout = async () => {
     try {
+      try {
+        for (let i = window.localStorage.length - 1; i >= 0; i -= 1) {
+          const k = window.localStorage.key(i);
+          if (k && (k.startsWith(RECENT_SEARCHES_KEY_PREFIX) || k.startsWith("eos_recent_searches") || k.startsWith("eos_daily_update_draft_"))) {
+            window.localStorage.removeItem(k);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
       await fetch("/api/auth/logout", { method: "POST" });
       if (isBrowserSupabaseConfigured()) {
         const supabase = createBrowserSupabaseClient();

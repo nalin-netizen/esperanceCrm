@@ -29,7 +29,8 @@ export default async function MyHrPage() {
     assets,
     reimbursements,
     lifecycle,
-    profileRequests
+    profileRequests,
+    documentCategories
   ] = await Promise.all([
     UserService.getEmployeeProfile(ctx, uid),
     HRService.listEmployeeDocuments(ctx, uid),
@@ -41,7 +42,8 @@ export default async function MyHrPage() {
     HrLifecycleService.listMyAssets(ctx, uid),
     PayrollService.listReimbursements(ctx, true),
     HrLifecycleService.listProbationAndAppraisals(ctx, uid),
-    HrOnboardingService.listProfileRequests(ctx, true)
+    HrOnboardingService.listProfileRequests(ctx, true),
+    HRService.listDocumentCategories(ctx)
   ]);
 
   return (
@@ -57,6 +59,7 @@ export default async function MyHrPage() {
       reimbursements={reimbursements as Array<Record<string, unknown>>}
       trainings={lifecycle.trainings as Array<Record<string, unknown>>}
       profileRequests={profileRequests as Array<Record<string, unknown>>}
+      documentCategories={documentCategories as Array<{ code: string; name: string }>}
     />
   );
 }

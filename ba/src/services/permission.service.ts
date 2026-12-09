@@ -10,6 +10,7 @@ import {
   type PermissionAction
 } from "@ba/authorization";
 import { ALL_ROLES } from "@ba/config";
+import { isSupabaseConfigured } from "@ba/integrations";
 import type {
   AppRole,
   EmployeePermissionOverrideRecord,
@@ -76,6 +77,15 @@ export class PermissionService {
         .select("action, mode, scope, effective_from, expires_at")
         .eq("user_id", userId)
     ]);
+
+    if ((roleRes.error || overrideRes.error) && isSupabaseConfigured()) {
+      throw new AppError(
+        "PERMISSION_LOOKUP_FAILED",
+        "Unable to verify role permissions and employee overrides.",
+        503,
+        roleRes.error?.message || overrideRes.error?.message
+      );
+    }
 
     if (!roleRes.error && Array.isArray(roleRes.data)) {
       for (const row of roleRes.data as Array<{ action: string; scope: AccessScope }>) {

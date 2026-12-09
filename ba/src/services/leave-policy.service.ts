@@ -117,13 +117,21 @@ export class LeavePolicyService {
   }
 
   static async listAllLeaveBalances(ctx: ServiceContext, year: number = new Date().getUTCFullYear()) {
-    requirePermission(ctx.actor, "attendance:read_team");
-    const res = await ctx.db
+    const scope = requirePermission(ctx.actor, "attendance:read_team");
+    let query = ctx.db
       .from("leave_balances")
       .select("*, employee:profiles!leave_balances_user_id_fkey(id, employee_code, full_name, department), type_info:leave_types(code, name, is_paid)")
       .eq("year", year)
       .order("leave_type", { ascending: true })
       .limit(LIST_LIMIT);
+    if (scope === "team") {
+      const teamIds = await getTeamMemberIds(ctx);
+      if (teamIds.length === 0) return [];
+      query = query.in("user_id", teamIds);
+    } else if (scope === "own") {
+      query = query.eq("user_id", ctx.actor.userId);
+    }
+    const res = await query;
     return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load leave balances");
   }
 
@@ -251,10 +259,21 @@ export class LeavePolicyService {
     decision: "approved" | "rejected",
     reviewNotes?: string | null
   ) {
-    requirePermission(ctx.actor, "attendance:approve_requests");
+    const scope = requirePermission(ctx.actor, "attendance:approve_requests");
     assertValidUuid(id, "comp-off request");
     const reqRes = await ctx.db.from("comp_off_requests").select("*").eq("id", id).single();
     const existing = unwrapSupabaseError<Record<string, unknown>>(reqRes, "Comp-off request not found");
+    if (String(existing.user_id) === ctx.actor.userId && ctx.actor.role !== "admin") {
+      throw new AppError("FORBIDDEN", "You cannot approve your own compensatory off request.", 403);
+    }
+    if (scope === "team") {
+      const teamIds = await getTeamMemberIds(ctx);
+      if (!teamIds.includes(String(existing.user_id))) {
+        throw new AppError("FORBIDDEN", "Not authorized to review comp-off outside your team.", 403);
+      }
+    } else if (scope === "own") {
+      throw new AppError("FORBIDDEN", "Your role cannot approve comp-off requests.", 403);
+    }
     if (existing.status !== "pending") {
       throw new AppError("INVALID_STATE", "Only pending comp-off requests can be reviewed.", 409);
     }

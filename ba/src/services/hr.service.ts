@@ -1,4 +1,4 @@
-import { requirePermission } from "@ba/authorization";
+import { assertActiveActor, canPerform, requirePermission } from "@ba/authorization";
 import type { CandidateStage, HrDocumentType, PaginatedResult } from "@ba/types";
 import { AppError, normalizePhone, sanitizePostgrestSearch } from "@ba/utils";
 import {
@@ -931,7 +931,14 @@ export class HRService {
   }
 
   static async getComprehensiveHrOverview(ctx: ServiceContext) {
-    requirePermission(ctx.actor, "employee:read_directory");
+    assertActiveActor(ctx.actor);
+    if (
+      !canPerform(ctx.actor, "employee:manage_hr") &&
+      !canPerform(ctx.actor, "hiring:read") &&
+      !canPerform(ctx.actor, "hr_report:export")
+    ) {
+      throw new AppError("FORBIDDEN", "Not authorized to access HR overview metrics.", 403);
+    }
     const todayIso = new Date().toISOString().slice(0, 10);
     const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
     const sixtyDaysAhead = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);

@@ -33,7 +33,8 @@ export function MyHrView({
   assets,
   reimbursements,
   trainings,
-  profileRequests
+  profileRequests,
+  documentCategories
 }: {
   profile: Row;
   documents: Row[];
@@ -46,6 +47,7 @@ export function MyHrView({
   reimbursements: Row[];
   trainings: Row[];
   profileRequests: Row[];
+  documentCategories?: Array<{ code: string; name: string }>;
 }) {
   const [tab, setTab] = React.useState<"overview" | "documents" | "leave" | "payslips" | "letters" | "policies" | "requests">("overview");
   const [docDrawer, setDocDrawer] = React.useState(false);
@@ -306,10 +308,18 @@ export function MyHrView({
         }} className="space-y-4">
           <FormField label="Document Type">
             <SelectNative value={docForm.documentType} onChange={(e) => setDocForm({ ...docForm, documentType: e.target.value as HrDocumentType })}>
-              <option value="pan">PAN Card</option>
-              <option value="offer_letter">Signed Offer</option>
-              <option value="relieving_letter">Relieving Letter</option>
-              <option value="other">Other / Address / Degree</option>
+              {documentCategories && documentCategories.length > 0 ? (
+                documentCategories.map((cat) => (
+                  <option key={cat.code} value={cat.code}>{cat.name}</option>
+                ))
+              ) : (
+                <>
+                  <option value="pan">PAN Card</option>
+                  <option value="offer_letter">Signed Offer</option>
+                  <option value="relieving_letter">Relieving Letter</option>
+                  <option value="other">Other / Address / Degree</option>
+                </>
+              )}
             </SelectNative>
           </FormField>
           <FormField label="Title" required><Input required value={docForm.title} onChange={(e) => setDocForm({ ...docForm, title: e.target.value })} /></FormField>

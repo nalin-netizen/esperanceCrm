@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Check, CheckCircle2, FileText, Laptop, LogOut, Plus, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate, formatInrFromPaise } from "@esperance/ba/shared";
@@ -95,14 +96,19 @@ export function HrOffboardingView({
                 <CardContent className="space-y-2 text-xs">
                   {resignations.map((r) => {
                     const emp = (r.employee ?? {}) as { full_name?: string; employee_code?: string };
+                    const isSelected = String(resignationDetail?.resignation?.id ?? "") === String(r.id);
                     return (
-                      <div key={String(r.id)} className="rounded-lg border border-border p-3">
+                      <Link
+                        key={String(r.id)}
+                        href={`/hr/offboarding?resignationId=${encodeURIComponent(String(r.id))}`}
+                        className={`block rounded-lg border p-3 transition-colors ${isSelected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"}`}
+                      >
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-foreground">{emp.full_name} ({emp.employee_code})</span>
                           <StatusBadge value={String(r.status)} />
                         </div>
                         <p className="mt-1 text-muted-foreground">LWD: {formatDate(String(r.approved_last_working_day || r.requested_last_working_day))}</p>
-                      </div>
+                      </Link>
                     );
                   })}
                 </CardContent>

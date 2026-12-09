@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { assertActiveActor, canPerform, getPermissionScope, requirePermission } from "@ba/authorization";
 import { getServerEnv } from "@ba/config";
-import { createServiceRoleSupabaseClient, storeGeneratedPrivatePdf } from "@ba/integrations";
+import { createServiceRoleSupabaseClient, isSupabaseConfigured, storeGeneratedPrivatePdf } from "@ba/integrations";
 import {
   AppError,
   buildIdCardCr80Pdf,
@@ -618,7 +618,15 @@ export class IdCardService {
       throw new AppError("INVALID_STATE", "Only an active or expired card can request replacement.", 409);
     }
 
-    const upd = await ctx.db
+    let writeDb = ctx.db;
+    if (isSupabaseConfigured()) {
+      try {
+        writeDb = createServiceRoleSupabaseClient();
+      } catch {
+        writeDb = ctx.db;
+      }
+    }
+    const upd = await writeDb
       .from("employee_id_cards")
       .update({
         status: "replacement_requested",
@@ -656,6 +664,22 @@ export class IdCardService {
 
     if (input.avatarFileId) {
       assertValidUuid(input.avatarFileId, "avatar file");
+      const fileCheck = await ctx.db
+        .from("files")
+        .select("id, entity_type, owner_id, entity_id")
+        .eq("id", input.avatarFileId)
+        .maybeSingle();
+      if (!fileCheck.data || fileCheck.data.entity_type !== "employee_avatar") {
+        throw new AppError("INVALID_FILE", "Referenced photograph file was not found.", 404);
+      }
+      if (
+        fileCheck.data.entity_id &&
+        fileCheck.data.entity_id !== employeeId &&
+        fileCheck.data.owner_id !== employeeId &&
+        !canPerform(ctx.actor, "employee:manage_hr")
+      ) {
+        throw new AppError("FORBIDDEN", "Photograph file does not belong to this employee.", 403);
+      }
       await ctx.db.from("profiles").update({ avatar_file_id: input.avatarFileId }).eq("id", employeeId);
     }
 
@@ -688,8 +712,11 @@ export class IdCardService {
       companyOverrides?: Partial<Record<string, unknown>>;
     }
   ) {
-    requirePermission(ctx.actor, "id_card:generate");
+    const idCardScope = requirePermission(ctx.actor, "id_card:generate");
     assertValidUuid(input.employeeId, "employee");
+    if (idCardScope !== "all" && input.employeeId !== ctx.actor.userId) {
+      throw new AppError("FORBIDDEN", "Not authorized to preview another employee's ID card.", 403);
+    }
 
     const [empRes, privRes, company, tplRes] = await Promise.all([
       ctx.db
@@ -763,21 +790,32 @@ export class IdCardService {
     }
 
     const isValid = effectiveStatus === "active" || effectiveStatus === "issued";
+    if (!isValid) {
+      return {
+        valid: false,
+        status: effectiveStatus,
+        message:
+          effectiveStatus === "revoked"
+            ? "This ID card has been revoked and is no longer valid."
+            : effectiveStatus === "superseded"
+              ? "This card was superseded by a newer reissued card."
+              : effectiveStatus === "expired"
+                ? "This ID card validity period has expired."
+                : `Card status: ${effectiveStatus.replaceAll("_", " ")}`,
+        brandName,
+        companyLegalName,
+        officialEmail: String(company.official_email ?? "hello@theesperance.com"),
+        website: String(company.website ?? "theesperance.com")
+      };
+    }
+
     return {
-      valid: isValid,
+      valid: true,
       status: effectiveStatus,
-      message: isValid
-        ? "Verified active Esperance employee credential."
-        : effectiveStatus === "revoked"
-          ? "This ID card has been revoked and is no longer valid."
-          : effectiveStatus === "superseded"
-            ? "This card was superseded by a newer reissued card."
-            : effectiveStatus === "expired"
-              ? "This ID card validity period has expired."
-              : `Card status: ${effectiveStatus.replaceAll("_", " ")}`,
+      message: "Verified active Esperance employee credential.",
       brandName,
       companyLegalName,
-      employeeName: isValid ? String(emp.full_name ?? "") : String(emp.full_name ?? "").split(" ")[0] || "Employee",
+      employeeName: String(emp.full_name ?? ""),
       employeeCode: String(emp.employee_code ?? ""),
       designation: String(emp.designation ?? ""),
       department: String(emp.department ?? ""),

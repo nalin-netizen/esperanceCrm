@@ -50,6 +50,7 @@ export function ProposalsView({
   const [archiveTarget, setArchiveTarget] = React.useState<ProposalRow | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [dealOption, setDealOption] = React.useState<SearchSelectOption | null>(null);
+  const [proposalFile, setProposalFile] = React.useState<File | null>(null);
   const [draftForm, setDraftForm] = React.useState({
     title: "",
     proposedValueInr: "",
@@ -57,7 +58,7 @@ export function ProposalsView({
   });
   const [form, setForm] = React.useState({
     title: "",
-    fileName: "commercial-proposal.pdf",
+    fileName: "",
     proposedValueInr: "",
     status: "sent" as ProposalStatus,
     notes: ""
@@ -133,31 +134,66 @@ export function ProposalsView({
       return;
     }
 
-    const cleanFileName = form.fileName.trim() || "proposal.pdf";
-    const parsed = createProposalSchema.safeParse({
-      dealId: dealOption.value,
-      clientId: dealClientId,
-      title: form.title,
-      r2FileKey: `private/proposal/${Date.now()}-${cleanFileName.replace(/[^a-zA-Z0-9._-]/g, "_")}`,
-      fileName: cleanFileName,
-      fileSizeBytes: 128_000,
-      proposedValuePaise: rupeesNum !== null ? Math.round(rupeesNum * 100) : null,
-      status: form.status,
-      notes: form.notes || null
-    });
-
-    if (!parsed.success) {
-      toast.error(parsed.error.issues[0]?.message || "Please verify proposal details.");
+    if (!proposalFile) {
+      toast.error("Please select a proposal PDF or document to store in private Cloudflare R2 storage.");
       return;
     }
 
     setSaving(true);
     try {
+      const mimeType = proposalFile.type || "application/pdf";
+      const presignRes = await fetch("/api/files/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: "private",
+          entityType: "proposal",
+          entityId: dealOption.value,
+          filename: proposalFile.name,
+          mimeType,
+          sizeBytes: proposalFile.size
+        })
+      });
+      const presigned = await presignRes.json();
+      if (!presignRes.ok) {
+        toast.error(presigned?.error?.message || "Unable to prepare proposal file upload.");
+        return;
+      }
+      if (presigned.uploadUrl) {
+        const upRes = await fetch(presigned.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": mimeType },
+          body: proposalFile
+        });
+        if (!upRes.ok) {
+          toast.error("Failed to upload proposal file to private storage.");
+          return;
+        }
+      }
+
+      const parsed = createProposalSchema.safeParse({
+        dealId: dealOption.value,
+        clientId: dealClientId,
+        title: form.title,
+        r2FileKey: String(presigned.objectKey),
+        fileName: form.fileName.trim() || proposalFile.name,
+        fileSizeBytes: proposalFile.size,
+        proposedValuePaise: rupeesNum !== null ? Math.round(rupeesNum * 100) : null,
+        status: form.status,
+        notes: form.notes || null
+      });
+
+      if (!parsed.success) {
+        toast.error(parsed.error.issues[0]?.message || "Please verify proposal details.");
+        return;
+      }
+
       const created = await callAction(createProposalAction(parsed.data));
-      toast.success("New proposal version created.");
+      toast.success("New proposal version uploaded and created.");
       setSelectedId(String((created as { id?: string }).id || ""));
       setDrawerOpen(false);
-      setForm((f) => ({ ...f, title: "", proposedValueInr: "", notes: "" }));
+      setProposalFile(null);
+      setForm((f) => ({ ...f, title: "", fileName: "", proposedValueInr: "", notes: "" }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create proposal version");
     } finally {
@@ -343,8 +379,20 @@ export function ProposalsView({
               </SelectNative>
             </FormField>
           </div>
-          <FormField label="Document Reference Filename" required>
-            <Input required value={form.fileName} onChange={(e) => setForm({ ...form, fileName: e.target.value })} />
+          <FormField label="Proposal Document File (PDF / Image)" required>
+            <Input
+              required
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp"
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                setProposalFile(f);
+                if (f && !form.fileName) setForm((prev) => ({ ...prev, fileName: f.name }));
+              }}
+            />
+          </FormField>
+          <FormField label="Display Filename">
+            <Input placeholder="proposal.pdf" value={form.fileName} onChange={(e) => setForm({ ...form, fileName: e.target.value })} />
           </FormField>
           <FormField label="Version Notes">
             <Textarea placeholder="Pricing summary and scope deliverables..." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />

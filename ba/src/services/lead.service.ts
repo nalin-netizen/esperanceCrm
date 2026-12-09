@@ -792,4 +792,33 @@ export class LeadService {
     });
     return updated;
   }
+
+  static async rescheduleFollowUp(ctx: ServiceContext, leadId: string, nextFollowUpAt: string): Promise<LeadRecord> {
+    assertValidUuid(leadId, "lead");
+    if (!nextFollowUpAt || Number.isNaN(Date.parse(nextFollowUpAt))) {
+      throw new AppError("VALIDATION_ERROR", "Invalid follow-up date/time.", 400);
+    }
+    const isoDate = new Date(nextFollowUpAt).toISOString();
+    const existingRes = await ctx.db.from("leads").select("*").eq("id", leadId).single<LeadRecord>();
+    const existing = unwrapSupabaseError(existingRes, "Lead not found");
+    requireRecordOwnershipOrScope(ctx.actor, "lead:update", {
+      ownerId: existing.current_handler_id,
+      teamId: existing.team_id
+    });
+    const res = await ctx.db
+      .from("leads")
+      .update({ next_follow_up_at: isoDate })
+      .eq("id", leadId)
+      .select("*")
+      .single<LeadRecord>();
+    const updated = unwrapSupabaseError(res, "Unable to reschedule lead follow-up");
+    await AuditService.record(ctx, {
+      action: "lead.follow_up_rescheduled",
+      entityType: "lead",
+      entityId: leadId,
+      beforeData: { next_follow_up_at: existing.next_follow_up_at },
+      afterData: { next_follow_up_at: updated.next_follow_up_at }
+    });
+    return updated;
+  }
 }

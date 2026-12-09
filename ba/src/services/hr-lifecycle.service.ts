@@ -1,4 +1,4 @@
-import { requirePermission } from "@ba/authorization";
+import { assertActiveActor, getPermissionScope, requirePermission } from "@ba/authorization";
 import { createServiceRoleSupabaseClient, isSupabaseConfigured, setLocalDevUserBanned, storeGeneratedPrivatePdf } from "@ba/integrations";
 import { AppError, buildStructuredPdf, formatInrAscii, toIstDateString } from "@ba/utils";
 import { AttendanceService } from "./attendance.service";
@@ -110,12 +110,14 @@ export class HrLifecycleService {
   }
 
   static async listResignations(ctx: ServiceContext, onlySelf = false) {
+    assertActiveActor(ctx.actor);
     let query = ctx.db
       .from("resignations")
       .select("*, employee:profiles!resignations_employee_id_fkey(id, employee_code, full_name, department, designation, employment_status)")
       .order("resignation_date", { ascending: false })
       .limit(LIST_LIMIT);
-    if (onlySelf || (ctx.actor.role !== "admin" && ctx.actor.role !== "hr" && ctx.actor.role !== "manager")) {
+    const scope = getPermissionScope(ctx.actor, "offboarding:manage");
+    if (onlySelf || (scope !== "all" && ctx.actor.role !== "manager")) {
       query = query.eq("employee_id", ctx.actor.userId);
     }
     const res = await query;
@@ -126,6 +128,7 @@ export class HrLifecycleService {
     ctx: ServiceContext,
     input: { employeeId?: string; requestedLastWorkingDay: string; reasonCategory: string; comments?: string | null }
   ) {
+    assertActiveActor(ctx.actor);
     const targetId = input.employeeId ?? ctx.actor.userId;
     if (targetId !== ctx.actor.userId) requirePermission(ctx.actor, "offboarding:manage");
     assertValidUuid(targetId, "employee");

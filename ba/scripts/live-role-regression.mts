@@ -100,7 +100,7 @@ async function visible(ctx: Ctx, table: string, filter?: (q: any) => any) {
   const r = await q;
   return r.error ? -1 : (r.count ?? 0);
 }
-const nalinId = "fae646bd-96de-4a85-aaf2-25d464a3bfa1";
+const targetPeerId = U.admin.id;
 for (const role of ["sdr", "bdm", "sales", "manager", "ops_manager"] as Role[]) {
   const c = ctxs[role];
   if (!c) continue;
@@ -108,7 +108,7 @@ for (const role of ["sdr", "bdm", "sales", "manager", "ops_manager"] as Role[]) 
   record("rls", `${role} cannot read others' compensation`, (await visible(c, "employee_compensation", (q) => q.neq("employee_id", c.actor.userId))) <= 0);
   record("rls", `${role} cannot read others' payslips`, (await visible(c, "payslips", (q) => q.neq("employee_id", c.actor.userId))) <= 0);
   if (role !== "ops_manager") record("rls", `${role} cannot read audit log`, (await visible(c, "audit_log")) <= 0);
-  record("rls", `${role} cannot read Nalin's files`, (await visible(c, "files", (q) => q.eq("owner_id", nalinId))) <= 0);
+  record("rls", `${role} cannot read Admin's files`, (await visible(c, "files", (q) => q.eq("owner_id", targetPeerId))) <= 0);
 }
 for (const role of ["admin", "hr"] as Role[]) {
   const c = ctxs[role];

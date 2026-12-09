@@ -17,6 +17,7 @@ export default async function DailyUpdatesPage() {
 
   return (
     <DailyUpdatesView
+      userId={ctx.actor.userId}
       todayIst={todayIst}
       autoCounts={autoCounts}
       updates={updates}

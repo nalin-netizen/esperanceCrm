@@ -1,4 +1,5 @@
-import { requirePermission } from "@ba/authorization";
+import crypto from "node:crypto";
+import { assertActiveActor, requirePermission } from "@ba/authorization";
 import { storeGeneratedPrivatePdf } from "@ba/integrations";
 import { AppError, buildStructuredPdf, formatInrFromPaise, toIstDateString } from "@ba/utils";
 import { AuditService } from "./audit.service";
@@ -143,7 +144,7 @@ export class HrLettersAndPoliciesService {
     assertValidUuid(templateId, "template");
     const curRes = await ctx.db.from("hr_letter_templates").select("*").eq("id", templateId).single();
     const cur = unwrapSupabaseError<Record<string, unknown>>(curRes, "Template not found");
-    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const suffix = crypto.randomBytes(3).toString("hex").toUpperCase();
     const ins = await ctx.db
       .from("hr_letter_templates")
       .insert({
@@ -265,7 +266,7 @@ export class HrLettersAndPoliciesService {
 
     const renderedSubject = applyTemplateVariables(rawSubject, vars);
     const renderedBody = applyTemplateVariables(rawBody, vars);
-    const letterNum = `LTR-${toIstDateString().replace(/-/g, "")}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    const letterNum = `LTR-${toIstDateString().replace(/-/g, "")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
 
     const ins = await ctx.db
       .from("hr_letters")
@@ -310,6 +311,7 @@ export class HrLettersAndPoliciesService {
     const nowIso = new Date().toISOString();
 
     if (action === "acknowledge") {
+      assertActiveActor(ctx.actor);
       if (String(cur.employee_id) !== ctx.actor.userId) {
         throw new AppError("FORBIDDEN", "Only the recipient employee can digitally acknowledge this letter.", 403);
       }
@@ -425,6 +427,7 @@ export class HrLettersAndPoliciesService {
   }
 
   static async listPoliciesWithAcknowledgements(ctx: ServiceContext) {
+    assertActiveActor(ctx.actor);
     const [polRes, ackRes] = await Promise.all([
       ctx.db.from("company_policies").select("*").eq("is_active", true).order("title", { ascending: true }),
       ctx.db.from("policy_acknowledgements").select("*").eq("employee_id", ctx.actor.userId)
@@ -474,6 +477,7 @@ export class HrLettersAndPoliciesService {
   }
 
   static async acknowledgePolicy(ctx: ServiceContext, policyId: string, note?: string | null) {
+    assertActiveActor(ctx.actor);
     assertValidUuid(policyId, "policy");
     const polRes = await ctx.db.from("company_policies").select("id, version").eq("id", policyId).single();
     const pol = unwrapSupabaseError<{ id: string; version: string }>(polRes, "Policy not found");

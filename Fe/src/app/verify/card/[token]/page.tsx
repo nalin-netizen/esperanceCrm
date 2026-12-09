@@ -39,8 +39,8 @@ export default async function VerifyIdCardPage(props: { params: Promise<{ token:
   const isRevoked = result.status === "revoked" || result.status === "superseded";
 
   return (
-    <div className="min-h-screen bg-[#f5f5f0] dark:bg-[#0d0f0b] text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-black/10 dark:border-white/10 bg-white dark:bg-[#141711] shadow-xl overflow-hidden">
+    <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
         <div className="bg-[#11130e] text-white px-6 py-4 flex items-center justify-between border-b-2 border-[#A3E635]">
           <div>
             <p className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#A3E635]">Official Credential Check</p>
@@ -53,10 +53,10 @@ export default async function VerifyIdCardPage(props: { params: Promise<{ token:
           <div
             className={
               isActive
-                ? "flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-800 dark:text-emerald-300"
+                ? "flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-emerald-700 dark:text-emerald-300"
                 : isRevoked
-                  ? "flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-rose-800 dark:text-rose-300"
-                  : "flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-800 dark:text-amber-300"
+                  ? "flex items-start gap-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-rose-700 dark:text-rose-300"
+                  : "flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-700 dark:text-amber-300"
             }
           >
             {isActive ? (
@@ -77,41 +77,41 @@ export default async function VerifyIdCardPage(props: { params: Promise<{ token:
           </div>
 
           {"employeeCode" in result && result.employeeCode ? (
-            <dl className="grid grid-cols-2 gap-3 text-sm border-t border-black/10 dark:border-white/10 pt-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm border-t border-border pt-4">
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Employee ID</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Employee ID</dt>
                 <dd className="font-semibold font-mono">{result.employeeCode}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Card Number</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Card Number</dt>
                 <dd className="font-semibold font-mono">N° {result.cardNumber || "—"}</dd>
               </div>
               <div className="col-span-2">
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Cardholder</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Cardholder</dt>
                 <dd className="text-base font-bold">{result.employeeName || "—"}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Designation</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Designation</dt>
                 <dd className="font-medium">{result.designation || "—"}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Department</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Department</dt>
                 <dd className="font-medium">{result.department || "—"}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Issued / Valid Thru</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Issued / Valid Thru</dt>
                 <dd className="font-mono text-xs">{result.issuedMonthLabel || "—"} → {result.validThruLabel || "—"}</dd>
               </div>
               <div>
-                <dt className="text-[11px] font-mono uppercase text-slate-500">Base Location</dt>
+                <dt className="text-[11px] font-mono uppercase text-muted-foreground">Base Location</dt>
                 <dd className="font-medium">{result.baseLocation || "Hyderabad"}</dd>
               </div>
             </dl>
           ) : null}
 
-          <div className="border-t border-black/10 dark:border-white/10 pt-4 flex items-center justify-between text-xs text-slate-500">
+          <div className="border-t border-border pt-4 flex items-center justify-between text-xs text-muted-foreground">
             <span>{result.companyLegalName ?? "Esperance Tech Pvt. Ltd."}</span>
-            <Link href="/login" className="font-medium text-emerald-700 dark:text-[#A3E635] hover:underline">
+            <Link href="/login" className="font-medium text-primary hover:underline">
               EOS Portal
             </Link>
           </div>

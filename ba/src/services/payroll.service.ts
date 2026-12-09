@@ -1,4 +1,4 @@
-import { requirePermission } from "@ba/authorization";
+import { assertActiveActor, canPerform, requirePermission } from "@ba/authorization";
 import { storeGeneratedPrivatePdf } from "@ba/integrations";
 import { AppError, buildStructuredPdf, formatInrAmountInWords, formatInrAscii, formatInrFromPaise, toIstDateString } from "@ba/utils";
 import { AuditService } from "./audit.service";
@@ -126,6 +126,7 @@ export class PayrollService {
   }
 
   static async listEmployeeCompensations(ctx: ServiceContext, employeeId?: string) {
+    assertActiveActor(ctx.actor);
     if (employeeId && employeeId === ctx.actor.userId) {
       // Self can read own compensation
     } else {
@@ -506,6 +507,11 @@ export class PayrollService {
     const arrearsPaise = input.arrearsRupees !== undefined ? Math.round(input.arrearsRupees * 100) : Number(cur.arrears_paise ?? 0);
     const otherDedPaise = input.otherDeductionsRupees !== undefined ? Math.round(input.otherDeductionsRupees * 100) : Number(cur.other_deductions_paise ?? 0);
     const tdsPaise = input.tdsRupees !== undefined ? Math.round(input.tdsRupees * 100) : Number(cur.tds_paise ?? 0);
+    for (const val of [bonusPaise, arrearsPaise, otherDedPaise, tdsPaise]) {
+      if (!Number.isFinite(val) || val < 0) {
+        throw new AppError("VALIDATION_ERROR", "Payroll adjustments must be non-negative finite amounts.", 400);
+      }
+    }
 
     const baseEarnings = ((cur.earnings as Array<{ code: string; name: string; amountPaise: number }>) ?? []).filter(
       (e) => e.code !== "BONUS" && e.code !== "ARREARS"
@@ -765,12 +771,13 @@ export class PayrollService {
   }
 
   static async listReimbursements(ctx: ServiceContext, onlySelf = false) {
+    assertActiveActor(ctx.actor);
     let query = ctx.db
       .from("reimbursement_claims")
       .select("*, employee:profiles!reimbursement_claims_employee_id_fkey(id, employee_code, full_name, department)")
       .order("expense_date", { ascending: false })
       .limit(LIST_LIMIT);
-    if (onlySelf || (ctx.actor.role !== "admin" && ctx.actor.role !== "hr")) {
+    if (onlySelf || !canPerform(ctx.actor, "reimbursement:manage")) {
       query = query.eq("employee_id", ctx.actor.userId);
     }
     const res = await query;
@@ -781,6 +788,7 @@ export class PayrollService {
     ctx: ServiceContext,
     input: { category: string; expenseDate: string; amountRupees: number; description: string; receiptFileId?: string | null; receiptR2Key?: string | null }
   ) {
+    assertActiveActor(ctx.actor);
     if (!Number.isFinite(input.amountRupees) || input.amountRupees <= 0) {
       throw new AppError("VALIDATION_ERROR", "Reimbursement amount must be greater than zero.", 400);
     }

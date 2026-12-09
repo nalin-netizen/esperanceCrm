@@ -5,9 +5,13 @@ import {
   buildStructuredPdf,
   canPerform,
   computeMonthlyBreakdownFromCtc,
+  FileService,
   formatInrAmountInWords,
   generateQrMatrix,
   getPermissionScope,
+  HRService,
+  IdCardService,
+  PayrollService,
   renderIdCardBackSvg,
   renderIdCardFrontSvg,
   type ActorContext
@@ -181,5 +185,51 @@ describe("HRMS Payroll, PDF, Permissions & R2 Key Safety", () => {
     expect(canPerform(sdrActor, "id_card:revoke")).toBe(false);
     expect(canPerform(sdrActor, "id_card:manage_templates")).toBe(false);
     expect(canPerform(sdrActor, "template:manage")).toBe(false);
+  });
+
+  it("blocks cross-employee ID card preview IDOR, avatar leakage, HR overview access, and negative payroll inputs", async () => {
+    const mockDb = {
+      from: (table: string) => ({
+        select: () => ({
+          eq: () => ({
+            single: async () =>
+              table === "files"
+                ? {
+                    data: {
+                      id: "00000000-0000-4000-8000-000000000099",
+                      bucket_scope: "hr_confidential",
+                      r2_object_key: "employees/other/profile/photo.jpg",
+                      original_filename: "photo.jpg",
+                      owner_id: "00000000-0000-4000-8000-000000000077",
+                      entity_type: "employee_avatar",
+                      entity_id: "00000000-0000-4000-8000-000000000077"
+                    },
+                    error: null
+                  }
+                : table === "payroll_items"
+                  ? { data: { id: "00000000-0000-4000-8000-000000000088", period: { status: "calculated" } }, error: null }
+                  : { data: null, error: null },
+            maybeSingle: async () => ({ data: null, error: null })
+          })
+        })
+      })
+    } as any;
+
+    await expect(HRService.getComprehensiveHrOverview({ actor: sdrActor, db: mockDb })).rejects.toMatchObject({
+      code: "FORBIDDEN"
+    });
+    await expect(
+      IdCardService.renderLivePreview({ actor: sdrActor, db: mockDb }, { employeeId: "00000000-0000-4000-8000-000000000077" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      FileService.requestDownloadUrl({ actor: sdrActor, db: mockDb }, "00000000-0000-4000-8000-000000000099")
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      PayrollService.updatePayrollItemAdjustment(
+        { actor: hrActor, db: mockDb },
+        "00000000-0000-4000-8000-000000000088",
+        { bonusRupees: -500 }
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 });
