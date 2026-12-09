@@ -74,6 +74,14 @@ export function unwrapSupabaseError<T>(
     if (result.error.code === "42501") {
       throw new AppError("FORBIDDEN", "Database access policy denied this operation.", 403);
     }
+    // PGRST116: `.single()` matched zero rows, i.e. the record does not exist or RLS hides it.
+    // That is a 404 for the caller, not a server fault.
+    if (result.error.code === "PGRST116") {
+      throw new AppError("NOT_FOUND", fallbackMessage, 404);
+    }
+    if (result.error.code === "23514" && /active Admin/i.test(result.error.message)) {
+      throw new AppError("LAST_ADMIN", "At least one active Admin account must remain.", 409);
+    }
     throw new AppError("DATABASE_ERROR", fallbackMessage, 500, result.error.message);
   }
   if (result.data === null) {

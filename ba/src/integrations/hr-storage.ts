@@ -154,6 +154,15 @@ export async function storeGeneratedPrivatePdf(input: {
       throw new AppError("STORAGE_ERROR", "Failed to store PDF in private storage.", 502, error.message);
     }
     storageProvider = "supabase";
+  } else if (isSupabaseConfigured()) {
+    // Never record a "verified" file whose bytes were not stored anywhere: employees would
+    // see a payslip/letter/ID card that 404s on download. Only the in-memory local-dev
+    // store (no Supabase) may keep metadata without an object.
+    throw new AppError(
+      "STORAGE_UNCONFIGURED",
+      "Document storage is not configured (Cloudflare R2 credentials are missing). The document was not generated.",
+      503
+    );
   }
 
   // Server-generated PDFs (Payslips, HR Letters, F&F statements, ID Cards) are owned by

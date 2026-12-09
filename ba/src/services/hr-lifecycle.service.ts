@@ -232,7 +232,13 @@ export class HrLifecycleService {
         .eq("id", resignationId)
         .select("*")
         .single();
-      await ctx.db.from("profiles").update({ employment_status: "on_notice", exit_date: lwd }).eq("id", empId);
+      const noticeUpd = await ctx.db
+        .from("profiles")
+        .update({ employment_status: "on_notice", exit_date: lwd })
+        .eq("id", empId)
+        .select("id")
+        .single();
+      unwrapSupabaseError(noticeUpd, "Unable to update the employee's notice status");
       return unwrapSupabaseError(upd, "Unable to approve resignation");
     }
 
@@ -254,6 +260,18 @@ export class HrLifecycleService {
     }
 
     const exitDate = String(cur.approved_last_working_day || cur.requested_last_working_day || toIstDateString());
+    if (empId === ctx.actor.userId) {
+      throw new AppError("INVALID_OPERATION", "You cannot complete your own exit. Another Admin must deactivate your account.", 400);
+    }
+    // Deactivate the profile FIRST and verify it succeeded (RLS, last-Admin guard). Only then
+    // mark the resignation completed and revoke auth, so records never disagree with access.
+    const profileUpd = await ctx.db
+      .from("profiles")
+      .update({ employment_status: "exited", exit_date: exitDate, deactivated_at: nowIso })
+      .eq("id", empId)
+      .select("id")
+      .single();
+    unwrapSupabaseError(profileUpd, "Unable to deactivate the employee account");
     const upd = await ctx.db
       .from("resignations")
       .update({
@@ -265,7 +283,6 @@ export class HrLifecycleService {
       .eq("id", resignationId)
       .select("*")
       .single();
-    await ctx.db.from("profiles").update({ employment_status: "exited", exit_date: exitDate, deactivated_at: nowIso }).eq("id", empId);
 
     if (!isSupabaseConfigured()) {
       setLocalDevUserBanned(empId, true);
