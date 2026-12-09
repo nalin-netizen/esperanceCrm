@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "esperancecrm",
   "main": ".open-next/worker.js",
+  "minify": true,
   "compatibility_date": "2026-12-01",
   "compatibility_flags": [
     "nodejs_compat",
