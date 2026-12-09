@@ -40,6 +40,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  Wallet,
   X
 } from "lucide-react";
 import { MESSAGES, ROLE_DASHBOARD_PATHS, ROLE_LABELS, ROLE_SHORT_LABELS, routes, type ActorContext } from "@esperance/ba/shared";
@@ -82,7 +83,8 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Settings,
   Clock,
   CalendarCheck2,
-  Activity
+  Activity,
+  Wallet
 };
 
 interface SearchResultPayload {

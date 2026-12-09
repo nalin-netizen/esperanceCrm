@@ -7,6 +7,8 @@ import {
   canPerform,
   formatInrFromPaise,
   getPermissionScope,
+  HrLifecycleService,
+  HrOnboardingService,
   HRService,
   PermissionService,
   PresenceService,
@@ -74,6 +76,8 @@ async function EmployeePrivateSection({ ctx, employeeId }: { ctx: ServiceContext
   if (!privateInfo) {
     return <p className="text-muted-foreground">No personal information recorded yet.</p>;
   }
+  const panRaw = typeof privateInfo.pan_number === "string" ? privateInfo.pan_number : "";
+  const maskedPan = panRaw.length >= 6 ? `${panRaw.slice(0, 2)}****${panRaw.slice(-2)}` : panRaw ? "****" : "Not recorded";
   return (
     <dl className="grid gap-2.5 sm:grid-cols-2">
       <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
@@ -91,8 +95,8 @@ async function EmployeePrivateSection({ ctx, employeeId }: { ctx: ServiceContext
         </dd>
       </div>
       <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-        <dt className="text-muted-foreground">IFSC Code</dt>
-        <dd className="min-w-0 break-words text-foreground">{String(privateInfo.ifsc_code || "Not recorded")}</dd>
+        <dt className="text-muted-foreground">IFSC / PAN (Masked)</dt>
+        <dd className="min-w-0 break-words text-foreground">{String(privateInfo.ifsc_code || "—")} · {maskedPan}</dd>
       </div>
       <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
         <dt className="text-muted-foreground">Emergency Contact</dt>
@@ -103,6 +107,41 @@ async function EmployeePrivateSection({ ctx, employeeId }: { ctx: ServiceContext
         </dd>
       </div>
     </dl>
+  );
+}
+
+async function EmployeeLifecycleSection({ ctx, employeeId }: { ctx: ServiceContext; employeeId: string }) {
+  const [lifecycle, assets] = await Promise.all([
+    HrOnboardingService.listEmployeeLifecycleDetails(ctx, employeeId),
+    HrLifecycleService.listMyAssets(ctx, employeeId).catch(() => [])
+  ]);
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <p className="mb-2 font-semibold text-foreground">Education ({lifecycle.education.length})</p>
+          {lifecycle.education.length === 0 ? <p className="text-muted-foreground">No education records.</p> : (
+            <ul className="space-y-1.5">{lifecycle.education.map((e: Record<string, unknown>) => (
+              <li key={String(e.id)} className="rounded border border-border p-2">{String(e.degree)} · {String(e.institution)} ({String(e.completion_year ?? "—")})</li>
+            ))}</ul>
+          )}
+        </div>
+        <div>
+          <p className="mb-2 font-semibold text-foreground">Previous Employment ({lifecycle.experience.length})</p>
+          {lifecycle.experience.length === 0 ? <p className="text-muted-foreground">No prior employment recorded.</p> : (
+            <ul className="space-y-1.5">{lifecycle.experience.map((ex: Record<string, unknown>) => (
+              <li key={String(ex.id)} className="rounded border border-border p-2">{String(ex.designation)} at {String(ex.organization_name)}</li>
+            ))}</ul>
+          )}
+        </div>
+      </div>
+      <div>
+        <p className="mb-2 font-semibold text-foreground">Onboarding Checklist & Assigned Assets</p>
+        <p className="text-muted-foreground">
+          Checklist completed: {lifecycle.checklist.filter((c: Record<string, unknown>) => Boolean(c.is_completed)).length}/{lifecycle.checklist.length} · Assigned Assets: {assets.length}
+        </p>
+      </div>
+    </div>
   );
 }
 
@@ -307,6 +346,13 @@ export default async function EmployeeProfilePage({ params }: Params) {
           canReadPrivate ? (
             <Suspense fallback={<FormSkeleton fields={4} />}>
               <EmployeePrivateSection ctx={ctx} employeeId={employeeId} />
+            </Suspense>
+          ) : null
+        }
+        lifecycleSlot={
+          canReadPrivate || isSelf ? (
+            <Suspense fallback={<ListCardSkeleton rows={3} />}>
+              <EmployeeLifecycleSection ctx={ctx} employeeId={employeeId} />
             </Suspense>
           ) : null
         }

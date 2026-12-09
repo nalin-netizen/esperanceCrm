@@ -35,6 +35,7 @@ import {
 } from "./actions";
 
 import { callAction } from "@/lib/action-result";
+import { convertCandidateToOnboardingAction } from "./hrms-actions";
 const CANDIDATE_STAGES: CandidateStage[] = ["applied", "screening", "interview", "offer", "joined", "rejected"];
 
 type HrRow = Record<string, unknown>;
@@ -444,17 +445,33 @@ export function RecruitmentBoardView({
                         <p className="font-semibold">{String(c.full_name)}</p>
                         <p className="truncate text-xs text-muted-foreground">{String(c.email)}</p>
                         {canManage ? (
-                          <SelectNative
-                            aria-label={`Change stage for ${String(c.full_name)}`}
-                            value={String(c.stage)}
-                            disabled={hrBusy}
-                            onChange={(e) => changeStage(String(c.id), e.target.value as CandidateStage)}
-                            className="h-7 text-xs"
-                          >
-                            {CANDIDATE_STAGES.map((s) => (
-                              <option key={s} value={s}>{s}</option>
-                            ))}
-                          </SelectNative>
+                          <div className="space-y-1.5">
+                            <SelectNative
+                              aria-label={`Change stage for ${String(c.full_name)}`}
+                              value={String(c.stage)}
+                              disabled={hrBusy}
+                              onChange={(e) => changeStage(String(c.id), e.target.value as CandidateStage)}
+                              className="h-7 text-xs"
+                            >
+                              {CANDIDATE_STAGES.map((s) => (
+                                <option key={s} value={s}>{s}</option>
+                              ))}
+                            </SelectNative>
+                            {c.stage === "offer" || c.stage === "interview" ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="w-full h-7 text-[11px]"
+                                disabled={hrBusy}
+                                onClick={async () => {
+                                  const res = await callAction(convertCandidateToOnboardingAction(String(c.id), {}));
+                                  if (res) toast.success("Candidate converted to HR Onboarding draft (/hr/onboarding).");
+                                }}
+                              >
+                                Convert to Onboarding
+                              </Button>
+                            ) : null}
+                          </div>
                         ) : null}
                       </CardContent>
                     </Card>

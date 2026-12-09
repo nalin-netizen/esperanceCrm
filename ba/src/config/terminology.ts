@@ -131,7 +131,15 @@ export const routes = {
   adminAttendance: "/admin/attendance",
   employeeAvailability: "/admin/employee-availability",
   teamAttendance: "/manager/team-attendance",
-  hrAttendance: "/hr/attendance"
+  hrAttendance: "/hr/attendance",
+  hrDashboard: "/hr/dashboard",
+  hrOnboarding: "/hr/onboarding",
+  hrDocuments: "/hr/documents",
+  hrLeave: "/hr/leave",
+  hrPayroll: "/hr/payroll",
+  hrLetters: "/hr/letters",
+  hrOffboarding: "/hr/offboarding",
+  myHr: "/my-hr"
 } as const;
 
 /**
@@ -172,6 +180,7 @@ export const MODULE_LABELS: Record<string, string> = {
   settings: "Settings",
   "change-password": "Change Password",
   "my-attendance": "My Attendance",
+  "my-hr": "My HR",
   attendance: "Attendance",
   "employee-availability": "Employee Availability",
   "team-attendance": "Team Attendance"

@@ -211,13 +211,93 @@ export class ReportService {
         requirePermission(ctx.actor, "employee:manage_hr");
         const res = await ctx.db
           .from("profiles")
-          .select("employee_code, full_name, role, employment_status, joining_date")
+          .select("employee_code, full_name, role, department, designation, employment_type, employment_status, joining_date, exit_date")
           .order("employee_code", { ascending: true });
         return {
           filename: `eos-hr-headcount-${today}.csv`,
           csv: generateSafeCsv(
-            ["Employee Code", "Full Name", "Role", "Status", "Joining Date"],
-            (res.data ?? []).map((p) => [p.employee_code, p.full_name, p.role, p.employment_status, p.joining_date])
+            ["Employee Code", "Full Name", "Role", "Department", "Designation", "Type", "Status", "Joining Date", "Exit Date"],
+            (res.data ?? []).map((p) => [p.employee_code, p.full_name, p.role, p.department, p.designation, p.employment_type, p.employment_status, p.joining_date, p.exit_date])
+          )
+        };
+      }
+      case "hr_leave_balances": {
+        requirePermission(ctx.actor, "hr_report:export");
+        const year = new Date().getUTCFullYear();
+        const res = await ctx.db
+          .from("leave_balances")
+          .select("leave_type, opening_balance, accrued_days, carry_forwarded_days, adjusted_days, used_days, employee:profiles!leave_balances_user_id_fkey(employee_code, full_name, department)")
+          .eq("year", year)
+          .limit(5000);
+        return {
+          filename: `eos-hr-leave-balances-${year}.csv`,
+          csv: generateSafeCsv(
+            ["Employee Code", "Full Name", "Department", "Leave Type", "Opening", "Accrued", "Carry Forward", "Adjusted", "Used", "Available"],
+            (res.data ?? []).map((b: Record<string, unknown>) => {
+              const emp = (b.employee ?? {}) as Record<string, unknown>;
+              const avail = Number(b.opening_balance ?? 0) + Number(b.accrued_days ?? 0) + Number(b.carry_forwarded_days ?? 0) + Number(b.adjusted_days ?? 0) - Number(b.used_days ?? 0);
+              return [emp.employee_code, emp.full_name, emp.department, b.leave_type, b.opening_balance, b.accrued_days, b.carry_forwarded_days, b.adjusted_days, b.used_days, avail];
+            })
+          )
+        };
+      }
+      case "hr_payroll_register": {
+        requirePermission(ctx.actor, "payroll:read");
+        const res = await ctx.db
+          .from("payroll_items")
+          .select("payable_days, lop_days, gross_earnings_paise, total_deductions_paise, net_pay_paise, employee:profiles!payroll_items_employee_id_fkey(employee_code, full_name, department), period:payroll_periods(period_code, status)")
+          .order("created_at", { ascending: false })
+          .limit(5000);
+        return {
+          filename: `eos-hr-payroll-register-${today}.csv`,
+          csv: generateSafeCsv(
+            ["Period", "Status", "Employee Code", "Full Name", "Department", "Payable Days", "LOP Days", "Gross (INR)", "Deductions (INR)", "Net Pay (INR)"],
+            (res.data ?? []).map((it: Record<string, unknown>) => {
+              const emp = (it.employee ?? {}) as Record<string, unknown>;
+              const per = (it.period ?? {}) as Record<string, unknown>;
+              return [
+                per.period_code,
+                per.status,
+                emp.employee_code,
+                emp.full_name,
+                emp.department,
+                it.payable_days,
+                it.lop_days,
+                formatInrFromPaise(Number(it.gross_earnings_paise ?? 0)),
+                formatInrFromPaise(Number(it.total_deductions_paise ?? 0)),
+                formatInrFromPaise(Number(it.net_pay_paise ?? 0))
+              ];
+            })
+          )
+        };
+      }
+      case "hr_document_compliance": {
+        requirePermission(ctx.actor, "hr_report:export");
+        const res = await ctx.db
+          .from("employee_documents")
+          .select("document_type, title, verification_status, version_number, expiry_date, employee:profiles!employee_documents_employee_id_fkey(employee_code, full_name)")
+          .is("archived_at", null)
+          .eq("is_current_version", true)
+          .limit(5000);
+        return {
+          filename: `eos-hr-document-compliance-${today}.csv`,
+          csv: generateSafeCsv(
+            ["Employee Code", "Full Name", "Document Type", "Title", "Verification Status", "Version", "Expiry Date"],
+            (res.data ?? []).map((d: Record<string, unknown>) => {
+              const emp = (d.employee ?? {}) as Record<string, unknown>;
+              return [emp.employee_code, emp.full_name, d.document_type, d.title, d.verification_status, d.version_number, d.expiry_date ?? "—"];
+            })
+          )
+        };
+      }
+      case "hr_assets": {
+        requirePermission(ctx.actor, "asset:manage");
+        const res = await ctx.db.from("assets").select("asset_tag, name, category, serial_number, model, status").order("asset_tag", { ascending: true }).limit(5000);
+        return {
+          filename: `eos-hr-assets-${today}.csv`,
+          csv: generateSafeCsv(
+            ["Asset Tag", "Name", "Category", "Serial Number", "Model", "Status"],
+            (res.data ?? []).map((a) => [a.asset_tag, a.name, a.category, a.serial_number ?? "—", a.model ?? "—", a.status])
           )
         };
       }

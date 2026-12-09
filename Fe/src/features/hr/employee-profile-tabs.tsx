@@ -23,6 +23,7 @@ const EMP_TABS = [
   "Daily Reports",
   "Documents",
   "Personal Information",
+  "Lifecycle & Assets",
   "Edit Employee"
 ] as const;
 type EmpTab = (typeof EMP_TABS)[number];
@@ -35,6 +36,7 @@ const TAB_PARAMS: Record<string, EmpTab> = {
   "daily-reports": "Daily Reports",
   documents: "Documents",
   personal: "Personal Information",
+  lifecycle: "Lifecycle & Assets",
   edit: "Edit Employee"
 };
 
@@ -51,6 +53,7 @@ export function EmployeeProfileTabs({
   attendanceSlot,
   documentsSlot,
   privateInfoSlot,
+  lifecycleSlot,
   editSlot
 }: {
   employee: Record<string, unknown>;
@@ -65,6 +68,7 @@ export function EmployeeProfileTabs({
   attendanceSlot?: React.ReactNode;
   documentsSlot?: React.ReactNode;
   privateInfoSlot?: React.ReactNode;
+  lifecycleSlot?: React.ReactNode;
   editSlot?: React.ReactNode;
 }) {
   const searchParams = useSearchParams();
@@ -79,6 +83,7 @@ export function EmployeeProfileTabs({
     if (t === "Attendance") return Boolean(canReadAttendance || isSelf);
     if (t === "Personal Information") return canReadPrivate;
     if (t === "Documents") return canReadDocs;
+    if (t === "Lifecycle & Assets") return canReadPrivate || isSelf;
     if (t === "Edit Employee") return isAdmin;
     return true;
   });
@@ -184,6 +189,8 @@ export function EmployeeProfileTabs({
           {activeTab === "Documents" ? documentsSlot ?? null : null}
 
           {activeTab === "Personal Information" ? privateInfoSlot ?? null : null}
+
+          {activeTab === "Lifecycle & Assets" ? lifecycleSlot ?? null : null}
 
           {activeTab === "Edit Employee" && isAdmin ? editSlot ?? null : null}
         </CardContent>

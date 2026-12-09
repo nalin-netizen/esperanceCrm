@@ -268,13 +268,26 @@ export class HRService {
     if (!parsedStage.success) {
       throw new AppError("VALIDATION_ERROR", "Invalid candidate stage.", 400);
     }
+    const beforeRes = await ctx.db.from("candidates").select("stage").eq("id", candidateId).single();
+    const prevStage = beforeRes.data ? String((beforeRes.data as { stage?: string }).stage ?? "") : null;
+
     const res = await ctx.db
       .from("candidates")
       .update({ stage: parsedStage.data })
       .eq("id", candidateId)
       .select("*")
       .single();
-    return unwrapSupabaseError(res, "Unable to update candidate stage");
+    const updated = unwrapSupabaseError(res, "Unable to update candidate stage");
+
+    if (prevStage && prevStage !== parsedStage.data) {
+      await ctx.db.from("candidate_stage_history").insert({
+        candidate_id: candidateId,
+        from_stage: prevStage,
+        to_stage: parsedStage.data,
+        changed_by: ctx.actor.userId
+      });
+    }
+    return updated;
   }
 
   static async scheduleInterview(ctx: ServiceContext, rawInput: unknown) {
@@ -284,14 +297,41 @@ export class HRService {
       throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid interview schedule.", 400);
     }
     const input = parsed.data;
+    const interviewerId = input.interviewerId ?? ctx.actor.userId;
+
+    const candRes = await ctx.db.from("candidates").select("full_name").eq("id", input.candidateId).maybeSingle();
+    const candName = String((candRes.data as { full_name?: string } | null)?.full_name ?? "Candidate");
+
+    // Synchronize interview into Planner (work_items) cleanly
+    let plannerItemId: string | null = null;
+    const workRes = await ctx.db
+      .from("work_items")
+      .insert({
+        owner_id: interviewerId,
+        title: `Interview: ${candName} (${input.roundName})`,
+        item_type: "meeting",
+        status: "scheduled",
+        priority: "high",
+        start_at: input.scheduledAt,
+        entity_type: "candidate",
+        entity_id: input.candidateId,
+        created_by: ctx.actor.userId
+      })
+      .select("id")
+      .maybeSingle();
+    if (workRes.data && (workRes.data as { id?: string }).id) {
+      plannerItemId = String((workRes.data as { id: string }).id);
+    }
+
     const res = await ctx.db
       .from("interviews")
       .insert({
         candidate_id: input.candidateId,
-        interviewer_id: input.interviewerId ?? ctx.actor.userId,
+        interviewer_id: interviewerId,
         round_name: input.roundName,
         scheduled_at: input.scheduledAt,
         status: "scheduled",
+        planner_work_item_id: plannerItemId,
         created_by: ctx.actor.userId
       })
       .select("*")
@@ -724,5 +764,149 @@ export class HRService {
     });
 
     return archived;
+  }
+
+  static async listDocumentCategories(ctx: ServiceContext) {
+    requirePermission(ctx.actor, "hr_document:read");
+    const res = await ctx.db.from("hr_document_categories").select("*").eq("is_active", true).order("category_group", { ascending: true });
+    return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load document categories");
+  }
+
+  static async listOrgEmployeeDocuments(ctx: ServiceContext, filters: { status?: string; search?: string } = {}) {
+    const scope = requirePermission(ctx.actor, "hr_document:read");
+    if (scope !== "all") {
+      throw new AppError("FORBIDDEN", "Only HR/Admin can inspect organization-wide document compliance.", 403);
+    }
+    let query = ctx.db
+      .from("employee_documents")
+      .select("*, employee:profiles!employee_documents_employee_id_fkey(id, employee_code, full_name, department, employment_status)")
+      .is("archived_at", null)
+      .eq("is_current_version", true)
+      .order("created_at", { ascending: false })
+      .limit(LIST_LIMIT);
+    if (filters.status) query = query.eq("verification_status", filters.status);
+    const res = await query;
+    return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load organization employee documents");
+  }
+
+  static async replaceEmployeeDocumentVersion(
+    ctx: ServiceContext,
+    previousDocumentId: string,
+    input: {
+      r2FileKey: string;
+      fileName: string;
+      fileSizeBytes: number;
+      mimeType?: string;
+      fileId?: string | null;
+      expiryDate?: string | null;
+      notes?: string | null;
+    }
+  ) {
+    const scope = requirePermission(ctx.actor, "hr_document:manage");
+    assertValidUuid(previousDocumentId, "document");
+    const prevRes = await ctx.db.from("employee_documents").select("*").eq("id", previousDocumentId).single();
+    const prev = unwrapSupabaseError<Record<string, unknown>>(prevRes, "Original document not found");
+    if (scope === "own" && String(prev.employee_id) !== ctx.actor.userId) {
+      throw new AppError("FORBIDDEN", "You can only replace your own documents.", 403);
+    }
+
+    await ctx.db
+      .from("employee_documents")
+      .update({ is_current_version: false })
+      .eq("id", previousDocumentId);
+
+    const ins = await ctx.db
+      .from("employee_documents")
+      .insert({
+        employee_id: prev.employee_id,
+        document_type: prev.document_type,
+        category_code: prev.category_code,
+        title: prev.title,
+        r2_file_key: input.r2FileKey.trim(),
+        file_name: input.fileName.trim(),
+        file_size_bytes: Math.round(input.fileSizeBytes),
+        mime_type: input.mimeType ?? null,
+        file_id: input.fileId ?? null,
+        verification_status: "pending",
+        expiry_date: input.expiryDate ?? prev.expiry_date ?? null,
+        version_number: Number(prev.version_number ?? 1) + 1,
+        parent_document_id: previousDocumentId,
+        is_current_version: true,
+        replacement_required: false,
+        notes: input.notes?.trim() || null,
+        created_by: ctx.actor.userId
+      })
+      .select("*")
+      .single();
+    const created = unwrapSupabaseError(ins, "Unable to save replacement document version");
+    await AuditService.record(ctx, {
+      action: "hr_document.version_replaced",
+      entityType: "employee_document",
+      entityId: String(created.id),
+      afterData: { previous_document_id: previousDocumentId, version_number: Number(prev.version_number ?? 1) + 1 }
+    });
+    return created;
+  }
+
+  static async getComprehensiveHrOverview(ctx: ServiceContext) {
+    requirePermission(ctx.actor, "employee:read_directory");
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10);
+    const sixtyDaysAhead = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
+
+    const [
+      profilesRes,
+      attTodayRes,
+      leavePendingRes,
+      leaveTodayRes,
+      corrPendingRes,
+      docsPendingRes,
+      docsExpiringRes,
+      openingsRes,
+      interviewsRes,
+      onboardingRes,
+      payrollRes,
+      resignationsRes
+    ] = await Promise.all([
+      ctx.db.from("profiles").select("id, employment_status, employment_type, joining_date, probation_end_date"),
+      ctx.db.from("attendance_records").select("id", { count: "exact", head: true }).eq("attendance_date", todayIso).in("status", ["present", "late_check_in", "early_check_out", "half_day"]),
+      ctx.db.from("leave_requests").select("id", { count: "exact", head: true }).eq("status", "pending"),
+      ctx.db.from("leave_requests").select("id", { count: "exact", head: true }).eq("status", "approved").lte("start_date", todayIso).gte("end_date", todayIso),
+      ctx.db.from("attendance_corrections").select("id", { count: "exact", head: true }).eq("status", "pending"),
+      ctx.db.from("employee_documents").select("id", { count: "exact", head: true }).eq("verification_status", "pending").is("archived_at", null).eq("is_current_version", true),
+      ctx.db.from("employee_documents").select("id", { count: "exact", head: true }).is("archived_at", null).eq("is_current_version", true).not("expiry_date", "is", null).lte("expiry_date", sixtyDaysAhead),
+      ctx.db.from("job_openings").select("id", { count: "exact", head: true }).eq("status", "open"),
+      ctx.db.from("interviews").select("id", { count: "exact", head: true }).eq("status", "scheduled").gte("scheduled_at", new Date().toISOString()),
+      ctx.db.from("employee_onboarding").select("id", { count: "exact", head: true }).neq("status", "completed").neq("status", "cancelled"),
+      ctx.db.from("payroll_periods").select("period_code, status").order("year", { ascending: false }).order("month", { ascending: false }).limit(1),
+      ctx.db.from("resignations").select("id", { count: "exact", head: true }).in("status", ["submitted", "manager_reviewed", "hr_approved", "exit_in_progress"])
+    ]);
+
+    const profiles = (profilesRes.data ?? []) as Array<{
+      employment_status?: string;
+      employment_type?: string;
+      joining_date?: string | null;
+      probation_end_date?: string | null;
+    }>;
+
+    return {
+      totalEmployees: profiles.length,
+      activeEmployees: profiles.filter((p) => p.employment_status === "active").length,
+      newJoiners30d: profiles.filter((p) => p.joining_date && p.joining_date >= thirtyDaysAgo && p.employment_status === "active").length,
+      onProbation: profiles.filter((p) => p.employment_type === "probation" && p.employment_status === "active").length,
+      onNoticeEmployees: profiles.filter((p) => p.employment_status === "on_notice").length,
+      upcomingProbationEnds: profiles.filter((p) => p.probation_end_date && p.probation_end_date >= todayIso && p.probation_end_date <= sixtyDaysAhead).length,
+      presentToday: attTodayRes.count ?? 0,
+      onLeaveToday: leaveTodayRes.count ?? 0,
+      pendingLeaveRequests: leavePendingRes.count ?? 0,
+      pendingAttendanceCorrections: corrPendingRes.count ?? 0,
+      pendingDocumentVerifications: docsPendingRes.count ?? 0,
+      expiringDocumentsSoon: docsExpiringRes.count ?? 0,
+      openRecruitmentPositions: openingsRes.count ?? 0,
+      scheduledInterviews: interviewsRes.count ?? 0,
+      pendingOnboarding: onboardingRes.count ?? 0,
+      activeResignations: resignationsRes.count ?? 0,
+      latestPayrollPeriod: (payrollRes.data?.[0] as { period_code?: string; status?: string } | undefined) ?? null
+    };
   }
 }

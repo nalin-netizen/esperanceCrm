@@ -76,9 +76,9 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
   if (role === "hr") {
     const count = (table: string) => ctx.db.from(table).select("id", { count: "exact", head: true });
     const candidateStages = ["applied", "screening", "interview", "offer", "joined", "rejected"] as const;
-    const [summary, docRes, submittedRes, intRes] = await Promise.all([
+    const [summary, overview, submittedRes, intRes] = await Promise.all([
       HRService.getDashboardSummary(ctx),
-      count("employee_documents").eq("verification_status", "pending"),
+      HRService.getComprehensiveHrOverview(ctx),
       count("daily_updates").eq("work_date", todayIst).neq("status", "not_submitted"),
       ctx.db
         .from("interviews")
@@ -88,8 +88,8 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
         .limit(6)
     ]);
 
-    const headcount = summary.totalEmployees;
-    const activeCount = summary.activeEmployees;
+    const headcount = overview.totalEmployees;
+    const activeCount = overview.activeEmployees;
     const submittedToday = submittedRes.count ?? 0;
     const compliancePct = activeCount > 0 ? Math.round((submittedToday / activeCount) * 100) : 0;
 
@@ -102,13 +102,14 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
       <div className="space-y-6">
         <PageHeader
           title="People & HR Overview"
-          description="Employee headcount, recruitment pipeline, interviews, and document compliance."
+          description="Live employee lifecycle, attendance, leave, onboarding, document compliance, and payroll readiness."
           actions={
-            <>
-              <ButtonLink href="/hr" size="sm">Open Recruitment</ButtonLink>
-              <ButtonLink href="/employees" variant="outline" size="sm">Employee Directory</ButtonLink>
+            <div className="flex flex-wrap gap-2">
+              <ButtonLink href="/hr/onboarding" size="sm">Onboarding Wizard</ButtonLink>
+              <ButtonLink href="/hr/payroll" variant="outline" size="sm">Payroll</ButtonLink>
+              <ButtonLink href="/hr/leave" variant="outline" size="sm">Leave & Holidays</ButtonLink>
               <ButtonLink href="/api/reports/export?type=hr_headcount" native variant="outline" size="sm"><Download className="h-3.5 w-3.5" /> Export Headcount</ButtonLink>
-            </>
+            </div>
           }
         />
 
@@ -117,21 +118,47 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
             href="/employees"
             label="Employee Headcount"
             value={headcount}
-            sublabel={`${activeCount} active · ${summary.onNoticeEmployees} on notice`}
+            sublabel={`${activeCount} active · ${overview.onProbation} probation · ${overview.newJoiners30d} new (30d)`}
             icon={<Users className="h-4 w-4" />}
+          />
+          <KPICard
+            href="/admin/attendance"
+            label="Present / Leave Today"
+            value={`${overview.presentToday} / ${overview.onLeaveToday}`}
+            sublabel={`${overview.pendingLeaveRequests} pending leaves · ${overview.pendingAttendanceCorrections} corrections`}
+            icon={<Calendar className="h-4 w-4" />}
+          />
+          <KPICard
+            href="/hr/documents"
+            label="Pending Documents"
+            value={overview.pendingDocumentVerifications}
+            sublabel={`${overview.expiringDocumentsSoon} expiring within 60 days`}
+          />
+          <KPICard
+            href="/hr/onboarding"
+            label="Pending Onboarding & Exits"
+            value={`${overview.pendingOnboarding} / ${overview.activeResignations}`}
+            sublabel={`${overview.openRecruitmentPositions} open roles · ${overview.scheduledInterviews} interviews`}
+            icon={<Briefcase className="h-4 w-4" />}
+          />
+          <KPICard
+            href="/hr/payroll"
+            label="Latest Payroll Period"
+            value={overview.latestPayrollPeriod?.period_code ?? "None"}
+            sublabel={overview.latestPayrollPeriod ? `Status: ${String(overview.latestPayrollPeriod.status).replace(/_/g, " ")}` : "Create monthly period"}
+          />
+          <KPICard
+            href="/hr/offboarding"
+            label="Probation Reviews Due"
+            value={overview.upcomingProbationEnds}
+            sublabel="Ending within next 60 days"
           />
           <KPICard
             href="/hr"
             label="Open Positions"
-            value={summary.openJobOpenings}
+            value={overview.openRecruitmentPositions}
             sublabel="Active job requisitions"
             icon={<Briefcase className="h-4 w-4" />}
-          />
-          <KPICard
-            href="/employees"
-            label="Pending Documents"
-            value={docRes.count ?? 0}
-            sublabel="Awaiting HR verification"
           />
           <KPICard
             href="/daily-updates"

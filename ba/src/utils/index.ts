@@ -1,6 +1,7 @@
 export * from "./rate-limit";
 export * from "./ref-cache";
 export * from "./perf";
+export * from "./pdf-generator";
 
 import crypto from "node:crypto";
 import { toZonedTime, formatInTimeZone } from "date-fns-tz";

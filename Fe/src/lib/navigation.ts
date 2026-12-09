@@ -30,6 +30,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
       { label: "Planner", href: "/planner", icon: "CalendarDays" },
       { label: "My Board", href: "/board", icon: "KanbanSquare" },
       { label: "My Attendance", href: "/my-attendance", icon: "Clock", requiredAction: "attendance:self" },
+      { label: "My HR", href: "/my-hr", icon: "UserCheck", requiredAction: "payslip:read" },
       {
         label: "Dashboard",
         href: "/dashboard",
@@ -113,6 +114,48 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         icon: "UserCheck",
         requiredAction: "hiring:read",
         allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "HR Onboarding",
+        href: "/hr/onboarding",
+        icon: "CheckCircle2",
+        requiredAction: "onboarding:read",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Document Vault",
+        href: "/hr/documents",
+        icon: "FileText",
+        requiredAction: "hr_document:manage",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Leave & Policies",
+        href: "/hr/leave",
+        icon: "CalendarCheck2",
+        requiredAction: "leave_policy:manage",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Payroll",
+        href: "/hr/payroll",
+        icon: "Wallet",
+        requiredAction: "payroll:read",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Letters & Policies",
+        href: "/hr/letters",
+        icon: "FileText",
+        requiredAction: "hr_letter:manage",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Assets & Exit",
+        href: "/hr/offboarding",
+        icon: "Briefcase",
+        requiredAction: "offboarding:manage",
+        allowedRoles: ["admin", "hr", "ops_manager"]
       },
       {
         label: "Teams",

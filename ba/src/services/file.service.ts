@@ -147,15 +147,29 @@ export class FileService {
     const file = unwrapSupabaseError(fileRes, "File not found or inaccessible");
 
     if (file.bucket_scope === "hr_confidential") {
-      const scope = requirePermission(ctx.actor, "hr_document:read");
-      if (scope === "own" && file.owner_id !== ctx.actor.userId) {
-        throw new AppError("FORBIDDEN", "Not authorized to download this HR file.", 403);
+      if (file.entity_type === "payslip") {
+        const scope = requirePermission(ctx.actor, "payslip:read");
+        if (scope === "own" && file.owner_id !== ctx.actor.userId) {
+          throw new AppError("FORBIDDEN", "Not authorized to download another employee's payslip.", 403);
+        }
+      } else if (file.entity_type === "hr_letter") {
+        const scope = requirePermission(ctx.actor, "hr_letter:read");
+        if (scope === "own" && file.owner_id !== ctx.actor.userId) {
+          throw new AppError("FORBIDDEN", "Not authorized to download another employee's HR letter.", 403);
+        }
+      } else if (file.entity_type === "candidate_resume") {
+        requirePermission(ctx.actor, "hiring:read");
+      } else {
+        const scope = requirePermission(ctx.actor, "hr_document:read");
+        if (scope === "own" && file.owner_id !== ctx.actor.userId) {
+          throw new AppError("FORBIDDEN", "Not authorized to download this HR file.", 403);
+        }
       }
       await AuditService.record(ctx, {
         action: "hr_document.downloaded",
         entityType: "file",
         entityId: fileId,
-        afterData: { filename: file.original_filename }
+        afterData: { filename: file.original_filename, entity_type: file.entity_type }
       });
     } else {
       if (ctx.actor.employmentStatus !== "active" && ctx.actor.employmentStatus !== "on_notice") {

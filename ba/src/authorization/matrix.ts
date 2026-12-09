@@ -47,7 +47,27 @@ export type PermissionAction =
   | "attendance:manage"
   | "attendance:approve_requests"
   | "availability:read"
-  | "schedule:manage";
+  | "schedule:manage"
+  | "onboarding:read"
+  | "onboarding:manage"
+  | "employee:activate"
+  | "leave_policy:manage"
+  | "leave_balance:adjust"
+  | "salary:read"
+  | "salary:manage"
+  | "payroll:read"
+  | "payroll:manage"
+  | "payroll:approve"
+  | "payroll:publish"
+  | "payslip:read"
+  | "reimbursement:manage"
+  | "hr_letter:read"
+  | "hr_letter:manage"
+  | "policy:manage"
+  | "asset:manage"
+  | "offboarding:manage"
+  | "appraisal:manage"
+  | "hr_report:export";
 
 export type { AccessScope };
 
@@ -100,7 +120,27 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "attendance:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "attendance:approve_requests": { admin: "all", ops_manager: "all", manager: "team", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "availability:read": { admin: "all", ops_manager: "all", manager: "team", hr: "all", sdr: "team", bdm: "team", sales: "team" },
-  "schedule:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
+  "schedule:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "onboarding:read": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "onboarding:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "employee:activate": { admin: "all", ops_manager: "none", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
+  "leave_policy:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "leave_balance:adjust": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "salary:read": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "salary:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "payroll:read": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "payroll:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "payroll:approve": { admin: "all", ops_manager: "none", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
+  "payroll:publish": { admin: "all", ops_manager: "none", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
+  "payslip:read": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
+  "reimbursement:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "hr_letter:read": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
+  "hr_letter:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "policy:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "asset:manage": { admin: "all", ops_manager: "all", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "offboarding:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "appraisal:manage": { admin: "all", ops_manager: "team", manager: "team", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "hr_report:export": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
 };
 
 export const CORE_ADMIN_PROTECTED_ACTIONS = new Set<PermissionAction>([
@@ -142,7 +182,19 @@ const PERMISSION_MODULES: Record<string, string> = {
   report: "Reports & Analytics",
   attendance: "Attendance & Availability",
   availability: "Attendance & Availability",
-  schedule: "Attendance & Availability"
+  schedule: "Attendance & Availability",
+  leave_policy: "Leave & Policies",
+  leave_balance: "Leave & Policies",
+  policy: "Leave & Policies",
+  salary: "Payroll & Compensation",
+  payroll: "Payroll & Compensation",
+  payslip: "Payroll & Compensation",
+  reimbursement: "Payroll & Compensation",
+  hr_letter: "HR Lifecycle & Assets",
+  asset: "HR Lifecycle & Assets",
+  offboarding: "HR Lifecycle & Assets",
+  appraisal: "HR Lifecycle & Assets",
+  hr_report: "Reports & Analytics"
 };
 
 export const PERMISSION_CATALOG: PermissionCatalogItem[] = ALL_PERMISSION_ACTIONS.map((action) => {
