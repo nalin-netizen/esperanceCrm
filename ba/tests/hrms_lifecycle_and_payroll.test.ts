@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   buildHrOpaqueObjectKey,
+  buildIdCardCr80Pdf,
   buildStructuredPdf,
   canPerform,
   computeMonthlyBreakdownFromCtc,
   formatInrAmountInWords,
+  generateQrMatrix,
   getPermissionScope,
+  renderIdCardBackSvg,
+  renderIdCardFrontSvg,
   type ActorContext
 } from "../src";
 
@@ -113,5 +117,69 @@ describe("HRMS Payroll, PDF, Permissions & R2 Key Safety", () => {
     expect(key.endsWith(".pdf")).toBe(true);
     expect(key).not.toContain("123456789012");
     expect(key).not.toContain("secret");
+  });
+
+  it("generates scannable QR matrices, CR80 Esperance ID card SVGs, and CR80 PDFs", () => {
+    const qr = generateQrMatrix("https://esperancecrm.work-ccb.workers.dev/verify/card/tok_abc12345");
+    expect(qr.length).toBe(37);
+    expect(qr[0]?.length).toBe(37);
+
+    const payload = {
+      brandName: "Esperance",
+      companyLegalName: "Esperance Tech Pvt. Ltd.",
+      officeAddress: "Sky City Building, 13th Floor, Unit 1306, Office A204, Gachibowli, Hyderabad 500032",
+      officialEmail: "hello@theesperance.com",
+      website: "theesperance.com",
+      authorizedSignatoryName: "Human Resources",
+      primaryColor: "#A3E635",
+      secondaryColor: "#11130E",
+      lightBgColor: "#F5F5F0",
+      orientation: "portrait" as const,
+      taglineText: "Become the brand buyers think of first.",
+      disclaimerText: "Property of Esperance. Wear visibly on premises. Non-transferable.",
+      returnInstructions: "IF FOUND, RETURN TO",
+      showBloodGroup: true,
+      showEmergencyContact: true,
+      showDepartment: true,
+      showValidThru: true,
+      showQr: true,
+      showSignatory: true,
+      employeeName: "Aarav Sharma",
+      employeeCode: "ESP-E-0042",
+      designation: "Brand Designer",
+      department: "Design",
+      baseLocation: "Hyderabad",
+      cardNumber: "0042",
+      issuedMonthLabel: "12.2026",
+      validThruLabel: "12.2028",
+      bloodGroup: "B+",
+      emergencyPhoneDisplay: "+91 90000 00000",
+      photoDataOrUrl: null,
+      qrVerifyUrl: "https://esperancecrm.work-ccb.workers.dev/verify/card/tok_abc12345"
+    };
+
+    const frontSvg = renderIdCardFrontSvg(payload);
+    const backSvg = renderIdCardBackSvg(payload);
+    expect(frontSvg).toContain("Aarav");
+    expect(frontSvg).toContain("ESP-E-0042");
+    expect(frontSvg).toContain("#A3E635");
+    expect(backSvg).toContain("Become the brand");
+    expect(backSvg).toContain("buyers think of");
+    expect(backSvg).toContain("theesperance.com");
+
+    const pdfBytes = buildIdCardCr80Pdf(payload);
+    const pdfText = Buffer.from(pdfBytes).toString("latin1");
+    expect(pdfText.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(pdfText).toContain("ESP-E-0042");
+    expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
+
+    // Permission checks for ID Card & Template governance
+    expect(getPermissionScope(adminActor, "id_card:manage_templates")).toBe("all");
+    expect(getPermissionScope(hrActor, "id_card:generate")).toBe("all");
+    expect(getPermissionScope(hrActor, "template:manage")).toBe("all");
+    expect(getPermissionScope(sdrActor, "id_card:generate")).toBe("own");
+    expect(canPerform(sdrActor, "id_card:revoke")).toBe(false);
+    expect(canPerform(sdrActor, "id_card:manage_templates")).toBe(false);
+    expect(canPerform(sdrActor, "template:manage")).toBe(false);
   });
 });

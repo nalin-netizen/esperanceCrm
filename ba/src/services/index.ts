@@ -26,6 +26,7 @@ export * from "./leave-policy.service";
 export * from "./hr-onboarding.service";
 export * from "./payroll.service";
 export * from "./hr-letters-policies.service";
+export * from "./hr-id-cards.service";
 export * from "./hr-lifecycle.service";
 export * from "./presence.service";
 export * from "./performance.service";

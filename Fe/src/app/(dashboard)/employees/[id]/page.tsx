@@ -305,6 +305,11 @@ export default async function EmployeeProfilePage({ params }: Params) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2 self-start sm:self-center">
+          {(isSelf || isAdmin || ctx.actor.role === "hr") ? (
+            <ButtonLink href={isSelf ? "/my-id-card" : "/hr/id-cards"} variant="outline" size="sm">
+              ID Card
+            </ButtonLink>
+          ) : null}
           {canViewPerformance ? (
             <ButtonLink href={isSelf ? "/my-performance" : `/performance/${employeeId}`} variant="outline" size="sm">
               <Gauge className="h-4 w-4" /> Performance

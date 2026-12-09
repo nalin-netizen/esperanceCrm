@@ -100,7 +100,7 @@ function safeExt(filename: string): string {
 export function buildHrOpaqueObjectKey(input: {
   folder: "employees" | "recruitment" | "policies" | "settlements";
   ownerId: string;
-  subfolder: "documents" | "payroll" | "letters" | "resumes" | "reimbursements" | "policies" | "fnf";
+  subfolder: "documents" | "payroll" | "letters" | "resumes" | "reimbursements" | "policies" | "fnf" | "id-cards" | "profile";
   filename: string;
 }): string {
   const uuid = crypto.randomUUID();
@@ -121,7 +121,7 @@ export async function storeGeneratedPrivatePdf(input: {
   scope?: StorageBucketScope;
   entityType: string;
   entityId: string;
-  subfolder: "payroll" | "letters" | "fnf";
+  subfolder: "payroll" | "letters" | "fnf" | "id-cards";
   filename: string;
   bytes: Uint8Array;
 }): Promise<{ fileId: string; objectKey: string; storageProvider: "r2" | "supabase" | "metadata_only" }> {

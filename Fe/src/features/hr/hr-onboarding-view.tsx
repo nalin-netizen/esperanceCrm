@@ -23,9 +23,10 @@ const STEPS = [
   "Experience",
   "Identity & KYC",
   "Bank & Statutory",
+  "Salary Structure",
   "Skills & Certs",
   "Review",
-  "Activate Account"
+  "ID Card & Activate"
 ] as const;
 
 type Row = Record<string, unknown>;
@@ -200,7 +201,7 @@ export function HrOnboardingView({
     <div className="space-y-6">
       <PageHeader
         title="Employee Onboarding"
-        description="9-step persistent onboarding wizard saved to Supabase with Admin-controlled account activation."
+        description="10-step persistent onboarding wizard saved to Supabase with Salary assignment, ID Card readiness, and Admin account activation."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => setDeptDrawer(true)}>
@@ -411,6 +412,25 @@ export function HrOnboardingView({
             ) : null}
 
             {step === 7 ? (
+              <div className="space-y-4 text-sm">
+                <p className="text-secondary-foreground">
+                  Assign an approved compensation structure and monthly CTC breakdown under Payroll before final onboarding sign-off.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href="/hr/payroll"
+                    className="inline-flex h-9 items-center rounded-md border border-border bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    Open Salary & Compensation Assignment
+                  </a>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => saveDraft(8)}>
+                    Continue to Skills & Certifications
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {step === 8 ? (
               <div className="space-y-4">
                 {!selected ? <p className="text-sm text-muted-foreground">Save draft first to record skills and certifications.</p> : (
                   <div className="grid gap-3 sm:grid-cols-2">
@@ -445,7 +465,7 @@ export function HrOnboardingView({
               </div>
             ) : null}
 
-            {step === 8 ? (
+            {step === 9 ? (
               <div className="space-y-3 text-sm">
                 <p className="text-secondary-foreground">Verify mandatory fields below before marking Ready for Activation.</p>
                 <ul className="grid gap-2 sm:grid-cols-2">
@@ -464,16 +484,24 @@ export function HrOnboardingView({
                   ))}
                 </ul>
                 {selected && selected.status !== "completed" ? (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => saveDraft(9, "ready_for_activation")}>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => saveDraft(10, "ready_for_activation")}>
                     <Check className="h-4 w-4" /> Mark Ready for Admin Activation
                   </Button>
                 ) : null}
               </div>
             ) : null}
 
-            {step === 9 ? (
+            {step === 10 ? (
               !selected ? <p className="text-sm text-muted-foreground">Save draft first before activating account.</p> : selected.status === "completed" ? (
-                <p className="text-sm text-emerald-600 dark:text-emerald-400">Account already activated and linked to an EOS Employee profile.</p>
+                <div className="space-y-3">
+                  <p className="text-sm text-emerald-600 dark:text-emerald-400">Account already activated and linked to an EOS Employee profile.</p>
+                  <a
+                    href="/hr/id-cards"
+                    className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"
+                  >
+                    Generate CR80 Employee ID Card
+                  </a>
+                </div>
               ) : !canActivate ? (
                 <p className="text-sm text-muted-foreground">Only authorized Administrators with `employee:activate` permission can create the employee Supabase Auth login.</p>
               ) : (

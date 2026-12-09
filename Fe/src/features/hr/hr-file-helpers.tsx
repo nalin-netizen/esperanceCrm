@@ -16,7 +16,7 @@ export interface UploadedHrFileResult {
  */
 export async function uploadPrivateHrFile(
   file: File,
-  entityType: "employee_document" | "candidate_resume" | "reimbursement_claim",
+  entityType: "employee_document" | "candidate_resume" | "reimbursement_claim" | "employee_avatar",
   entityId?: string | null
 ): Promise<UploadedHrFileResult | null> {
   if (file.size <= 0 || file.size > 15 * 1024 * 1024) {

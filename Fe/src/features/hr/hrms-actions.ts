@@ -2,10 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import {
+  CompanySettingsService,
   HrLettersAndPoliciesService,
   HrLifecycleService,
   HrOnboardingService,
   HRService,
+  IdCardService,
   LeavePolicyService,
   LeaveService,
   PayrollService,
@@ -24,9 +26,11 @@ function revalidateHrms() {
     "/hr/leave",
     "/hr/payroll",
     "/hr/letters",
+    "/hr/id-cards",
     "/hr/offboarding",
     "/employees",
     "/my-hr",
+    "/my-id-card",
     "/my-attendance",
     "/notifications"
   ]) {
@@ -503,6 +507,108 @@ export async function completeTrainingAction(trainingId: string) {
   return runAction(async () => {
     const ctx = await requireServiceContext();
     const res = await HrLifecycleService.completeTraining(ctx, trainingId);
+    revalidateHrms();
+    return res;
+  });
+}
+
+// ------------------------------------------------------------------ Digital ID Cards, Templates & Company Document Settings
+export async function updateCompanyDocumentSettingsAction(
+  payload: Parameters<typeof CompanySettingsService.updateSettings>[1]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await CompanySettingsService.updateSettings(ctx, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function createIdCardTemplateAction(payload: Parameters<typeof IdCardService.createTemplate>[1]) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.createTemplate(ctx, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function updateIdCardTemplateAction(
+  templateId: string,
+  payload: Parameters<typeof IdCardService.updateTemplate>[2]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.updateTemplate(ctx, templateId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function generateIdCardAction(payload: Parameters<typeof IdCardService.generateOrReissueCard>[1]) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.generateOrReissueCard(ctx, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function revokeIdCardAction(cardId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.revokeCard(ctx, cardId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function requestIdCardReplacementAction(cardId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.requestReplacement(ctx, cardId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function updateEmployeeCardProfileAction(
+  employeeId: string,
+  payload: Parameters<typeof IdCardService.updateEmployeePhotoAndCardMeta>[2]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await IdCardService.updateEmployeePhotoAndCardMeta(ctx, employeeId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function renderIdCardLivePreviewAction(
+  payload: Parameters<typeof IdCardService.renderLivePreview>[1]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return IdCardService.renderLivePreview(ctx, payload);
+  });
+}
+
+export async function updateLetterTemplateAction(
+  templateId: string,
+  payload: Parameters<typeof HrLettersAndPoliciesService.updateLetterTemplate>[2]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrLettersAndPoliciesService.updateLetterTemplate(ctx, templateId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function duplicateLetterTemplateAction(templateId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrLettersAndPoliciesService.duplicateLetterTemplate(ctx, templateId);
     revalidateHrms();
     return res;
   });

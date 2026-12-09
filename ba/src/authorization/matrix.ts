@@ -67,7 +67,11 @@ export type PermissionAction =
   | "asset:manage"
   | "offboarding:manage"
   | "appraisal:manage"
-  | "hr_report:export";
+  | "hr_report:export"
+  | "id_card:generate"
+  | "id_card:revoke"
+  | "id_card:manage_templates"
+  | "template:manage";
 
 export type { AccessScope };
 
@@ -140,7 +144,11 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "asset:manage": { admin: "all", ops_manager: "all", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "offboarding:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "appraisal:manage": { admin: "all", ops_manager: "team", manager: "team", hr: "all", sdr: "none", bdm: "none", sales: "none" },
-  "hr_report:export": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
+  "hr_report:export": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "id_card:generate": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
+  "id_card:revoke": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "id_card:manage_templates": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "template:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
 };
 
 export const CORE_ADMIN_PROTECTED_ACTIONS = new Set<PermissionAction>([
@@ -191,6 +199,8 @@ const PERMISSION_MODULES: Record<string, string> = {
   payslip: "Payroll & Compensation",
   reimbursement: "Payroll & Compensation",
   hr_letter: "HR Lifecycle & Assets",
+  id_card: "HR Lifecycle & Assets",
+  template: "HR Lifecycle & Assets",
   asset: "HR Lifecycle & Assets",
   offboarding: "HR Lifecycle & Assets",
   appraisal: "HR Lifecycle & Assets",

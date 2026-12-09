@@ -7,6 +7,7 @@ import { formatDate, formatInrFromPaise, ROLE_LABELS, type AppRole, type HrDocum
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
 import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea, tabButtonClass } from "@/components/ui/primitives";
 import { callAction } from "@/lib/action-result";
+import { ButtonLink } from "@/components/ui/button-link";
 import { openPrivateHrFile, uploadPrivateHrFile } from "./hr-file-helpers";
 import {
   acknowledgePolicyAction,
@@ -69,6 +70,7 @@ export function MyHrView({
         description={`${String(profile.full_name)} · ${String(profile.employee_code)} · ${ROLE_LABELS[profile.role as AppRole] ?? String(profile.role)}`}
         actions={
           <div className="flex flex-wrap gap-2">
+            <ButtonLink variant="outline" size="sm" href="/my-id-card">My Digital ID Card</ButtonLink>
             <Button variant="outline" size="sm" onClick={() => setReqDrawer(true)}>Request Profile Update</Button>
             <Button variant="outline" size="sm" onClick={() => setReimbDrawer(true)}><Plus className="h-4 w-4" /> Expense Claim</Button>
             <Button size="sm" onClick={() => setDocDrawer(true)}><Upload className="h-4 w-4" /> Upload Document</Button>

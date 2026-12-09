@@ -18,6 +18,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   Clock,
+  CreditCard,
   FileSpreadsheet,
   FileText,
   Gauge,
@@ -83,6 +84,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Settings,
   Clock,
   CalendarCheck2,
+  CreditCard,
   Activity,
   Wallet
 };

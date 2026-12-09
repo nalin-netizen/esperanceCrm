@@ -10,9 +10,16 @@ function applyTemplateVariables(template: string, vars: Record<string, string>):
 }
 
 export class HrLettersAndPoliciesService {
-  static async listLetterTemplates(ctx: ServiceContext) {
+  static async listLetterTemplates(ctx: ServiceContext, includeArchived = false) {
     requirePermission(ctx.actor, "hr_letter:manage");
-    const res = await ctx.db.from("hr_letter_templates").select("*").order("title", { ascending: true });
+    let query = ctx.db
+      .from("hr_letter_templates")
+      .select("*")
+      .order("title", { ascending: true });
+    if (!includeArchived) {
+      query = query.eq("is_active", true);
+    }
+    const res = await query;
     return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load HR letter templates");
   }
 
@@ -25,9 +32,14 @@ export class HrLettersAndPoliciesService {
       subjectTemplate: string;
       bodyTemplate: string;
       requiresAcknowledgement?: boolean;
+      headerEnabled?: boolean;
+      footerEnabled?: boolean;
+      showLogo?: boolean;
+      showSignatory?: boolean;
+      category?: string;
     }
   ) {
-    requirePermission(ctx.actor, "hr_letter:manage");
+    requirePermission(ctx.actor, "template:manage");
     const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "-");
     const matches = Array.from(input.bodyTemplate.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)).map((m) => m[1]);
     const res = await ctx.db
@@ -35,16 +47,125 @@ export class HrLettersAndPoliciesService {
       .insert({
         code,
         letter_type: input.letterType,
+        category: input.category ?? "General",
         title: input.title.trim(),
         subject_template: input.subjectTemplate.trim(),
         body_template: input.bodyTemplate.trim(),
         variables: Array.from(new Set(matches)),
         requires_acknowledgement: input.requiresAcknowledgement ?? true,
+        header_enabled: input.headerEnabled ?? true,
+        footer_enabled: input.footerEnabled ?? true,
+        show_logo: input.showLogo ?? true,
+        show_signatory: input.showSignatory ?? true,
+        status: "approved",
+        version_number: 1,
+        approved_by: ctx.actor.userId,
+        approved_at: new Date().toISOString(),
         created_by: ctx.actor.userId
       })
       .select("*")
       .single();
     return unwrapSupabaseError(res, "Unable to save letter template");
+  }
+
+  static async updateLetterTemplate(
+    ctx: ServiceContext,
+    templateId: string,
+    input: {
+      title?: string;
+      letterType?: string;
+      subjectTemplate?: string;
+      bodyTemplate?: string;
+      requiresAcknowledgement?: boolean;
+      headerEnabled?: boolean;
+      footerEnabled?: boolean;
+      showLogo?: boolean;
+      showSignatory?: boolean;
+      status?: "draft" | "approved" | "archived";
+      isActive?: boolean;
+    }
+  ) {
+    requirePermission(ctx.actor, "template:manage");
+    assertValidUuid(templateId, "template");
+    const curRes = await ctx.db.from("hr_letter_templates").select("*").eq("id", templateId).single();
+    const cur = unwrapSupabaseError<Record<string, unknown>>(curRes, "Template not found");
+
+    const nextBody = input.bodyTemplate?.trim() ?? String(cur.body_template ?? "");
+    const matches = Array.from(nextBody.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)).map((m) => m[1]);
+    const nowIso = new Date().toISOString();
+
+    const patch: Record<string, unknown> = {
+      version_number: Number(cur.version_number ?? 1) + 1,
+      updated_by: ctx.actor.userId
+    };
+    if (input.title !== undefined) patch.title = input.title.trim();
+    if (input.letterType !== undefined) patch.letter_type = input.letterType;
+    if (input.subjectTemplate !== undefined) patch.subject_template = input.subjectTemplate.trim();
+    if (input.bodyTemplate !== undefined) {
+      patch.body_template = nextBody;
+      patch.variables = Array.from(new Set(matches));
+    }
+    if (input.requiresAcknowledgement !== undefined) patch.requires_acknowledgement = input.requiresAcknowledgement;
+    if (input.headerEnabled !== undefined) patch.header_enabled = input.headerEnabled;
+    if (input.footerEnabled !== undefined) patch.footer_enabled = input.footerEnabled;
+    if (input.showLogo !== undefined) patch.show_logo = input.showLogo;
+    if (input.showSignatory !== undefined) patch.show_signatory = input.showSignatory;
+    if (input.status !== undefined) {
+      patch.status = input.status;
+      if (input.status === "approved") {
+        patch.approved_by = ctx.actor.userId;
+        patch.approved_at = nowIso;
+        patch.is_active = true;
+      } else if (input.status === "archived") {
+        patch.is_active = false;
+      }
+    }
+    if (input.isActive !== undefined) patch.is_active = input.isActive;
+
+    const upd = await ctx.db
+      .from("hr_letter_templates")
+      .update(patch)
+      .eq("id", templateId)
+      .select("*")
+      .single();
+    const updated = unwrapSupabaseError(upd, "Unable to update letter template");
+    await AuditService.record(ctx, {
+      action: "hr.letter_template_updated",
+      entityType: "hr_letter_template",
+      entityId: templateId,
+      afterData: { version_number: patch.version_number, status: patch.status ?? cur.status }
+    });
+    return updated;
+  }
+
+  static async duplicateLetterTemplate(ctx: ServiceContext, templateId: string) {
+    requirePermission(ctx.actor, "template:manage");
+    assertValidUuid(templateId, "template");
+    const curRes = await ctx.db.from("hr_letter_templates").select("*").eq("id", templateId).single();
+    const cur = unwrapSupabaseError<Record<string, unknown>>(curRes, "Template not found");
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const ins = await ctx.db
+      .from("hr_letter_templates")
+      .insert({
+        code: `${String(cur.code)}-COPY-${suffix}`,
+        letter_type: cur.letter_type,
+        title: `${String(cur.title)} (Copy)`,
+        subject_template: cur.subject_template,
+        body_template: cur.body_template,
+        variables: cur.variables ?? [],
+        requires_acknowledgement: cur.requires_acknowledgement ?? true,
+        header_enabled: cur.header_enabled ?? true,
+        footer_enabled: cur.footer_enabled ?? true,
+        show_logo: cur.show_logo ?? true,
+        show_signatory: cur.show_signatory ?? true,
+        status: "draft",
+        version_number: 1,
+        is_active: true,
+        created_by: ctx.actor.userId
+      })
+      .select("*")
+      .single();
+    return unwrapSupabaseError(ins, "Unable to duplicate letter template");
   }
 
   static async listLetters(ctx: ServiceContext, employeeId?: string) {
@@ -79,7 +200,7 @@ export class HrLettersAndPoliciesService {
     requirePermission(ctx.actor, "hr_letter:manage");
     assertValidUuid(input.employeeId, "employee");
 
-    const [empRes, compRes] = await Promise.all([
+    const [empRes, compRes, companyRes] = await Promise.all([
       ctx.db
         .from("profiles")
         .select("id, employee_code, full_name, designation, department, joining_date, probation_end_date, exit_date, notice_period_days, reporting_manager_id")
@@ -90,9 +211,15 @@ export class HrLettersAndPoliciesService {
         .select("annual_ctc_paise")
         .eq("employee_id", input.employeeId)
         .eq("is_active", true)
+        .maybeSingle(),
+      ctx.db
+        .from("company_document_settings")
+        .select("company_legal_name, brand_name, office_address, official_email, website, authorized_signatory_name, authorized_signatory_title")
+        .limit(1)
         .maybeSingle()
     ]);
     const emp = unwrapSupabaseError<Record<string, unknown>>(empRes, "Employee not found");
+    const co = (companyRes.data ?? {}) as Record<string, unknown>;
 
     let managerName = "Reporting Manager";
     if (emp.reporting_manager_id) {
@@ -108,11 +235,18 @@ export class HrLettersAndPoliciesService {
     }
 
     const vars: Record<string, string> = {
-      company_name: "Esperance Tech Pvt. Ltd.",
+      company_name: String(co.company_legal_name ?? "Esperance Tech Pvt. Ltd."),
+      brand_name: String(co.brand_name ?? "Esperance"),
+      company_address: String(co.office_address ?? "Sky City Building, 13th Floor, Unit 1306, Office A204, Gachibowli, Hyderabad 500032"),
+      official_email: String(co.official_email ?? "hello@theesperance.com"),
+      company_website: String(co.website ?? "theesperance.com"),
+      authorized_signatory_name: String(co.authorized_signatory_name ?? "Authorized Signatory"),
+      authorized_signatory_title: String(co.authorized_signatory_title ?? "Human Resources"),
       employee_name: String(emp.full_name),
       employee_code: String(emp.employee_code),
       designation: String(emp.designation ?? "Team Member"),
       department: String(emp.department ?? "General"),
+      work_location: "Hyderabad",
       reporting_manager: managerName,
       joining_date: String(emp.joining_date ?? toIstDateString()),
       probation_end_date: String(emp.probation_end_date ?? "As per policy"),
@@ -222,10 +356,17 @@ export class HrLettersAndPoliciesService {
 
     // Issue letter -> compile official PDF into Cloudflare R2
     const emp = (cur.employee ?? {}) as Record<string, unknown>;
+    const mergeData = (cur.merge_data ?? {}) as Record<string, string>;
     const letterNum = String(cur.letter_number);
+    const coRes = await ctx.db
+      .from("company_document_settings")
+      .select("company_legal_name, office_address, official_email, website, authorized_signatory_name, authorized_signatory_title")
+      .limit(1)
+      .maybeSingle();
+    const co = (coRes.data ?? {}) as Record<string, string>;
     const pdfBytes = buildStructuredPdf({
-      companyName: "Esperance Tech Pvt. Ltd.",
-      companySubtitle: "Human Resources · Official Correspondence",
+      companyName: String(co.company_legal_name ?? mergeData.company_name ?? "Esperance Tech Pvt. Ltd."),
+      companySubtitle: `Human Resources · Official Correspondence · ${String(co.website ?? "theesperance.com")}`,
       documentTitle: String(cur.title).toUpperCase(),
       referenceLabel: `Ref: ${letterNum}`,
       metadataPairs: [
@@ -236,8 +377,8 @@ export class HrLettersAndPoliciesService {
       ],
       paragraphs: [String(cur.rendered_subject), "", ...String(cur.rendered_body).split(/\n{2,}/)],
       footerLines: [
-        `Issued digitally via Esperance Operating System (EOS) · Ref: ${letterNum}`,
-        "Employee acknowledgement and archival are tracked in the authoritative EOS HR ledger."
+        `${String(co.company_legal_name ?? "Esperance")} · ${String(co.office_address ?? "Hyderabad")}`,
+        `Issued digitally via EOS · Ref: ${letterNum} · ${String(co.authorized_signatory_name ?? "Authorized Signatory")}`
       ]
     });
 

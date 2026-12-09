@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Download, Eye, Plus, Send } from "lucide-react";
+import { Archive, Check, Copy, Download, Eye, Pencil, Plus, Send } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate } from "@esperance/ba/shared";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
@@ -11,8 +11,10 @@ import { openPrivateHrFile } from "./hr-file-helpers";
 import {
   createCompanyPolicyAction,
   createHrLetterTemplateAction,
+  duplicateLetterTemplateAction,
   generateHrLetterDraftAction,
-  transitionHrLetterAction
+  transitionHrLetterAction,
+  updateLetterTemplateAction
 } from "./hrms-actions";
 
 type Row = Record<string, unknown>;
@@ -22,15 +24,31 @@ export function HrLettersAndPoliciesView({
   letters,
   policies,
   acknowledgements,
-  employees
+  employees,
+  canManageTemplates = false
 }: {
   templates: Row[];
   letters: Row[];
   policies: Row[];
   acknowledgements: Row[];
   employees: Array<{ id: string; employee_code: string; full_name: string }>;
+  canManageTemplates?: boolean;
 }) {
   const [tab, setTab] = React.useState<"letters" | "templates" | "policies">("letters");
+  const [tplSearch, setTplSearch] = React.useState("");
+  const [editingTpl, setEditingTpl] = React.useState<{
+    id: string;
+    title: string;
+    letterType: string;
+    subjectTemplate: string;
+    bodyTemplate: string;
+    requiresAcknowledgement: boolean;
+    headerEnabled: boolean;
+    footerEnabled: boolean;
+    showLogo: boolean;
+    showSignatory: boolean;
+    status: "draft" | "approved" | "archived";
+  } | null>(null);
   const [issueDrawer, setIssueDrawer] = React.useState(false);
   const [tplDrawer, setTplDrawer] = React.useState(false);
   const [polDrawer, setPolDrawer] = React.useState(false);
@@ -126,16 +144,103 @@ export function HrLettersAndPoliciesView({
       ) : null}
 
       {tab === "templates" ? (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {templates.map((t) => (
-            <Card key={String(t.id)}>
-              <CardHeader><CardTitle className="text-sm">{String(t.title)} <span className="font-mono text-xs text-muted-foreground">({String(t.code)})</span></CardTitle></CardHeader>
-              <CardContent className="space-y-2 text-xs">
-                <p className="font-medium text-foreground">{String(t.subject_template)}</p>
-                <p className="whitespace-pre-wrap text-muted-foreground">{String(t.body_template).slice(0, 260)}...</p>
-              </CardContent>
-            </Card>
-          ))}
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Input
+              value={tplSearch}
+              onChange={(e) => setTplSearch(e.target.value)}
+              placeholder="Search templates (offer, appointment, NDA, FnF, PIP, relieving...)"
+              className="max-w-sm h-8 text-xs"
+            />
+            <span className="text-xs text-muted-foreground">Showing all {templates.length} active & archived templates</span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {templates
+              .filter((t) => {
+                if (!tplSearch.trim()) return true;
+                const q = tplSearch.toLowerCase();
+                return (
+                  String(t.title ?? "").toLowerCase().includes(q) ||
+                  String(t.code ?? "").toLowerCase().includes(q) ||
+                  String(t.letter_type ?? "").toLowerCase().includes(q)
+                );
+              })
+              .map((t) => (
+                <Card key={String(t.id)} className={t.is_active === false ? "opacity-70" : undefined}>
+                  <CardHeader className="flex flex-row items-start justify-between gap-2 pb-2">
+                    <div>
+                      <CardTitle className="text-sm">
+                        {String(t.title)} <span className="font-mono text-xs text-muted-foreground">({String(t.code)} · v{String(t.version_number ?? 1)})</span>
+                      </CardTitle>
+                      <p className="text-[11px] font-mono text-muted-foreground mt-0.5">{String(t.letter_type ?? "custom").replace(/_/g, " ")}</p>
+                    </div>
+                    <StatusBadge value={t.is_active === false ? "archived" : String(t.status ?? "approved")} />
+                  </CardHeader>
+                  <CardContent className="space-y-2.5 text-xs">
+                    <p className="font-medium text-foreground">{String(t.subject_template)}</p>
+                    <p className="whitespace-pre-wrap text-muted-foreground">{String(t.body_template).slice(0, 220)}...</p>
+                    {canManageTemplates ? (
+                      <div className="flex flex-wrap gap-1.5 pt-2 border-t border-border">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setEditingTpl({
+                              id: String(t.id),
+                              title: String(t.title ?? ""),
+                              letterType: String(t.letter_type ?? "custom"),
+                              subjectTemplate: String(t.subject_template ?? ""),
+                              bodyTemplate: String(t.body_template ?? ""),
+                              requiresAcknowledgement: Boolean(t.requires_acknowledgement ?? true),
+                              headerEnabled: Boolean(t.header_enabled ?? true),
+                              footerEnabled: Boolean(t.footer_enabled ?? true),
+                              showLogo: Boolean(t.show_logo ?? true),
+                              showSignatory: Boolean(t.show_signatory ?? true),
+                              status: (String(t.status ?? "approved") as "draft" | "approved" | "archived")
+                            })
+                          }
+                        >
+                          <Pencil className="h-3 w-3 mr-1" /> Edit
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            const r = await callAction(duplicateLetterTemplateAction(String(t.id)));
+                            if (r) toast.success("Template duplicated as new draft.");
+                          }}
+                        >
+                          <Copy className="h-3 w-3 mr-1" /> Duplicate
+                        </Button>
+                        {t.status !== "approved" || t.is_active === false ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              const r = await callAction(updateLetterTemplateAction(String(t.id), { status: "approved", isActive: true }));
+                              if (r) toast.success("Template approved and activated.");
+                            }}
+                          >
+                            <Check className="h-3 w-3 mr-1" /> Approve
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                              const r = await callAction(updateLetterTemplateAction(String(t.id), { status: "archived", isActive: false }));
+                              if (r) toast.success("Template archived.");
+                            }}
+                          >
+                            <Archive className="h-3 w-3 mr-1" /> Archive
+                          </Button>
+                        )}
+                      </div>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              ))}
+          </div>
         </div>
       ) : null}
 
@@ -227,6 +332,66 @@ export function HrLettersAndPoliciesView({
           <FormField label="Body Template ({{employee_name}}, {{designation}}, {{ctc_inr}})" required><Textarea required rows={6} value={tplForm.bodyTemplate} onChange={(e) => setTplForm({ ...tplForm, bodyTemplate: e.target.value })} /></FormField>
           <Button type="submit">Save Template</Button>
         </form>
+      </Drawer>
+
+      <Drawer open={Boolean(editingTpl)} onClose={() => setEditingTpl(null)} title="Edit HR Document Template">
+        {editingTpl ? (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              try {
+                const res = await callAction(updateLetterTemplateAction(editingTpl.id, editingTpl));
+                if (res) {
+                  toast.success("HR document template updated and versioned.");
+                  setEditingTpl(null);
+                }
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <FormField label="Template Title" required>
+              <Input required value={editingTpl.title} onChange={(e) => setEditingTpl({ ...editingTpl, title: e.target.value })} />
+            </FormField>
+            <FormField label="Subject Template" required>
+              <Input required value={editingTpl.subjectTemplate} onChange={(e) => setEditingTpl({ ...editingTpl, subjectTemplate: e.target.value })} />
+            </FormField>
+            <FormField label="Body Content (Supports {{employee_name}}, {{employee_code}}, {{designation}}, {{ctc_inr}}, {{company_name}}, {{company_address}}, {{authorized_signatory_name}})" required>
+              <Textarea required rows={8} value={editingTpl.bodyTemplate} onChange={(e) => setEditingTpl({ ...editingTpl, bodyTemplate: e.target.value })} />
+            </FormField>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {([
+                ["showLogo", "Show Company Logo"],
+                ["headerEnabled", "Enable Header"],
+                ["footerEnabled", "Enable Footer"],
+                ["showSignatory", "Show Signatory"],
+                ["requiresAcknowledgement", "Require Acknowledgement"]
+              ] as const).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 rounded border border-border px-2.5 py-1.5">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingTpl[key])}
+                    onChange={(e) => setEditingTpl({ ...editingTpl, [key]: e.target.checked })}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <FormField label="Template Approval Status">
+              <SelectNative
+                value={editingTpl.status}
+                onChange={(e) => setEditingTpl({ ...editingTpl, status: e.target.value as "draft" | "approved" | "archived" })}
+              >
+                <option value="draft">Draft</option>
+                <option value="approved">Approved</option>
+                <option value="archived">Archived</option>
+              </SelectNative>
+            </FormField>
+            <Button type="submit" disabled={busy}>{busy ? "Saving..." : "Save Template Revision"}</Button>
+          </form>
+        ) : null}
       </Drawer>
 
       <Drawer open={polDrawer} onClose={() => setPolDrawer(false)} title="Create Company Policy">

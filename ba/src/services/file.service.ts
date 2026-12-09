@@ -1,4 +1,4 @@
-import { assertActiveActor, canPerform, requirePermission } from "@ba/authorization";
+import { assertActiveActor, canPerform, getPermissionScope, requirePermission } from "@ba/authorization";
 import {
   createPresignedDownloadUrl,
   createPresignedUploadUrl,
@@ -29,7 +29,15 @@ export class FileService {
     }
   ) {
     if (input.scope === "hr_confidential") {
-      requirePermission(ctx.actor, "hr_document:manage");
+      if (input.entityType === "employee_avatar") {
+        assertActiveActor(ctx.actor);
+        const isSelf = input.entityId === ctx.actor.userId;
+        if (!isSelf && !canPerform(ctx.actor, "hr_document:manage") && getPermissionScope(ctx.actor, "id_card:generate") !== "all") {
+          throw new AppError("FORBIDDEN", "Not authorized to upload another employee's photograph.", 403);
+        }
+      } else {
+        requirePermission(ctx.actor, "hr_document:manage");
+      }
     } else {
       // Operational uploads require active non-HR or non-commercial entity
       assertActiveActor(ctx.actor);
@@ -156,6 +164,20 @@ export class FileService {
         const scope = requirePermission(ctx.actor, "hr_letter:read");
         if (scope === "own" && file.owner_id !== ctx.actor.userId) {
           throw new AppError("FORBIDDEN", "Not authorized to download another employee's HR letter.", 403);
+        }
+      } else if (file.entity_type === "employee_id_card") {
+        const scope = requirePermission(ctx.actor, "id_card:generate");
+        if (scope === "own" && file.owner_id !== ctx.actor.userId && file.entity_id !== ctx.actor.userId) {
+          throw new AppError("FORBIDDEN", "Not authorized to download another employee's ID card.", 403);
+        }
+      } else if (file.entity_type === "employee_avatar") {
+        assertActiveActor(ctx.actor);
+        if (
+          file.owner_id !== ctx.actor.userId &&
+          file.entity_id !== ctx.actor.userId &&
+          !canPerform(ctx.actor, "employee:read_directory")
+        ) {
+          throw new AppError("FORBIDDEN", "Not authorized to view this employee photograph.", 403);
         }
       } else if (file.entity_type === "candidate_resume") {
         requirePermission(ctx.actor, "hiring:read");

@@ -43,7 +43,7 @@ export const ROLE_SHORT_LABELS: Record<AppRole, string> = {
 export type RecordKind = "employee" | "lead" | "client";
 
 const RECORD_CODE_PATTERNS: Record<RecordKind, RegExp> = {
-  employee: /^ESP-E-\d{4,9}$/,
+  employee: /^[A-Z]{2,6}(?:-[A-Z]{1,4})?-\d{3,9}$/,
   lead: /^ESP-L-\d{6,9}$/,
   client: /^ESP-C-\d{6,9}$/
 };
@@ -138,8 +138,10 @@ export const routes = {
   hrLeave: "/hr/leave",
   hrPayroll: "/hr/payroll",
   hrLetters: "/hr/letters",
+  hrIdCards: "/hr/id-cards",
   hrOffboarding: "/hr/offboarding",
-  myHr: "/my-hr"
+  myHr: "/my-hr",
+  myIdCard: "/my-id-card"
 } as const;
 
 /**
@@ -181,6 +183,8 @@ export const MODULE_LABELS: Record<string, string> = {
   "change-password": "Change Password",
   "my-attendance": "My Attendance",
   "my-hr": "My HR",
+  "my-id-card": "My ID Card",
+  "id-cards": "Employee ID Cards",
   attendance: "Attendance",
   "employee-availability": "Employee Availability",
   "team-attendance": "Team Attendance"

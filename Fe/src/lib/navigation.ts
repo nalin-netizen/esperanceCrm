@@ -31,6 +31,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
       { label: "My Board", href: "/board", icon: "KanbanSquare" },
       { label: "My Attendance", href: "/my-attendance", icon: "Clock", requiredAction: "attendance:self" },
       { label: "My HR", href: "/my-hr", icon: "UserCheck", requiredAction: "payslip:read" },
+      { label: "My ID Card", href: "/my-id-card", icon: "CreditCard", requiredAction: "id_card:generate" },
       {
         label: "Dashboard",
         href: "/dashboard",
@@ -148,6 +149,13 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/hr/letters",
         icon: "FileText",
         requiredAction: "hr_letter:manage",
+        allowedRoles: ["admin", "hr"]
+      },
+      {
+        label: "Employee ID Cards",
+        href: "/hr/id-cards",
+        icon: "CreditCard",
+        requiredAction: "id_card:generate",
         allowedRoles: ["admin", "hr"]
       },
       {
