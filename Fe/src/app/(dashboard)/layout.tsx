@@ -52,12 +52,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
       navGroups={navGroups}
       quickCreate={
         <QuickCreate
+          key="quick-create"
           links={quickCreateLinks(ctx.actor)}
           canAssign={["admin", "ops_manager", "manager", "hr"].includes(ctx.actor.role)}
         />
       }
       notificationBadge={
-        <Suspense fallback={null}>
+        <Suspense key="notifications-badge" fallback={null}>
           <UnreadNotificationsBadge ctx={ctx} />
         </Suspense>
       }

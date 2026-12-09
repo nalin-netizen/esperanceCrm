@@ -406,7 +406,7 @@ export function AppShell({
 
             <HeaderAttendanceControls fullName={actor.fullName} />
 
-            {quickCreate}
+            <span className="contents">{quickCreate}</span>
 
             <span className="hidden md:inline-flex"><ThemeToggle showLabel /></span>
             <span className="md:hidden"><ThemeToggle /></span>
@@ -419,7 +419,7 @@ export function AppShell({
             >
               <Bell className="h-5 w-5" aria-hidden="true" />
               <span className="sr-only">Notifications</span>
-              {notificationBadge}
+              <span className="contents">{notificationBadge}</span>
             </Link>
 
             <div className="relative" ref={profileMenuRef}>
