@@ -185,8 +185,21 @@ export async function verifyAndRegisterHrDocumentAction(payload: {
           r2FileKey: payload.r2FileKey,
           fileName: payload.fileName,
           fileSizeBytes: payload.fileSizeBytes,
+          fileId: payload.fileId,
           expiryDate: payload.expiryDate ?? null
         });
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function updateHrDocumentMetadataAction(
+  documentId: string,
+  payload: { title?: string; expiryDate?: string | null; notes?: string | null; replacementRequired?: boolean }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HRService.updateEmployeeDocumentMetadata(ctx, documentId, payload);
     revalidateHrms();
     return res;
   });

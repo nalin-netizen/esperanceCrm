@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Check, Download, FileText, Plus, Send } from "lucide-react";
+import { Check, Download, Eye, Plus, Send } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate } from "@esperance/ba/shared";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
@@ -34,6 +34,7 @@ export function HrLettersAndPoliciesView({
   const [issueDrawer, setIssueDrawer] = React.useState(false);
   const [tplDrawer, setTplDrawer] = React.useState(false);
   const [polDrawer, setPolDrawer] = React.useState(false);
+  const [previewLetter, setPreviewLetter] = React.useState<Row | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   const [genForm, setGenForm] = React.useState({
@@ -97,6 +98,7 @@ export function HrLettersAndPoliciesView({
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <StatusBadge value={String(l.status)} />
+                    <Button size="sm" variant="ghost" onClick={() => setPreviewLetter(l)} title="Preview Rendered Text"><Eye className="h-3.5 w-3.5" /></Button>
                     {l.file_id ? (
                       <Button size="sm" variant="outline" onClick={() => openPrivateHrFile(String(l.file_id))}><Download className="h-3.5 w-3.5" /> PDF</Button>
                     ) : null}
@@ -193,8 +195,17 @@ export function HrLettersAndPoliciesView({
             </SelectNative>
           </FormField>
           <FormField label="Custom Body Override (Optional)"><Textarea rows={5} value={genForm.bodyOverride} onChange={(e) => setGenForm({ ...genForm, bodyOverride: e.target.value })} placeholder="Leave empty to populate from selected template..." /></FormField>
-          <Button type="submit"><FileText className="h-4 w-4" /> Generate Draft</Button>
+          <Button type="submit"><Eye className="h-4 w-4" /> Generate Draft</Button>
         </form>
+      </Drawer>
+
+      <Drawer open={Boolean(previewLetter)} onClose={() => setPreviewLetter(null)} title={previewLetter ? `Preview: ${String(previewLetter.title)}` : "Preview"}>
+        {previewLetter ? (
+          <div className="space-y-3 text-xs">
+            <p className="font-semibold text-foreground">{String(previewLetter.rendered_subject)}</p>
+            <div className="whitespace-pre-wrap rounded border border-border bg-muted/40 p-3 text-secondary-foreground">{String(previewLetter.rendered_body)}</div>
+          </div>
+        ) : null}
       </Drawer>
 
       <Drawer open={tplDrawer} onClose={() => setTplDrawer(false)} title="Create HR Letter Template">

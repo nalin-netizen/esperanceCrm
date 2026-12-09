@@ -82,6 +82,35 @@ function wrapText(text: string, maxChars: number): string[] {
   return out;
 }
 
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+
+function wordsBelowHundred(n: number): string {
+  if (n < 20) return ONES[n] ?? "";
+  return `${TENS[Math.floor(n / 10)] ?? ""}${n % 10 ? ` ${ONES[n % 10]}` : ""}`.trim();
+}
+
+function wordsBelowThousand(n: number): string {
+  if (n < 100) return wordsBelowHundred(n);
+  return `${ONES[Math.floor(n / 100)]} Hundred${n % 100 ? ` ${wordsBelowHundred(n % 100)}` : ""}`.trim();
+}
+
+/** Formats integer paise in Indian numbering words (Crore / Lakh / Thousand / Rupees). */
+export function formatInrAmountInWords(paise: number | bigint): string {
+  const rupees = Math.max(0, Math.round(Number(paise) / 100));
+  if (rupees === 0) return "INR Zero Only";
+  const crore = Math.floor(rupees / 1_00_00_000);
+  const lakh = Math.floor((rupees % 1_00_00_000) / 1_00_000);
+  const thousand = Math.floor((rupees % 1_00_000) / 1_000);
+  const rest = rupees % 1_000;
+  const parts: string[] = [];
+  if (crore) parts.push(`${wordsBelowThousand(crore)} Crore`);
+  if (lakh) parts.push(`${wordsBelowHundred(lakh)} Lakh`);
+  if (thousand) parts.push(`${wordsBelowHundred(thousand)} Thousand`);
+  if (rest) parts.push(wordsBelowThousand(rest));
+  return `INR ${parts.join(" ")} Only`;
+}
+
 export function formatInrAscii(paise: number | bigint): string {
   const rupees = Number(paise) / 100;
   if (!Number.isFinite(rupees)) return "INR 0.00";

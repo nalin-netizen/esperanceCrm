@@ -4,6 +4,7 @@ import {
   buildStructuredPdf,
   canPerform,
   computeMonthlyBreakdownFromCtc,
+  formatInrAmountInWords,
   getPermissionScope,
   type ActorContext
 } from "../src";
@@ -79,6 +80,8 @@ describe("HRMS Payroll, PDF, Permissions & R2 Key Safety", () => {
     expect(text.trimEnd().endsWith("%%EOF")).toBe(true);
     expect(text).toContain("PS-202612-ESP-E-0001");
     expect(text).toContain("INR 40,000.00");
+    expect(formatInrAmountInWords(40_000 * 100)).toBe("INR Forty Thousand Only");
+    expect(formatInrAmountInWords(1_25_000 * 100)).toBe("INR One Lakh Twenty Five Thousand Only");
   });
 
   it("enforces strict HR vs Admin vs Employee permission boundaries", () => {

@@ -6,11 +6,18 @@ import { HrPayrollView } from "@/features/hr/hr-payroll-view";
 export const metadata: Metadata = { title: "Payroll & Compensation" };
 export const dynamic = "force-dynamic";
 
-export default async function HrPayrollPage() {
+export default async function HrPayrollPage({
+  searchParams
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const ctx = await requireServiceContext({
     requiredAction: "payroll:read",
     allowedRoles: ["admin", "hr"]
   });
+
+  const params = await searchParams;
+  const requestedPeriodId = typeof params.periodId === "string" ? params.periodId : null;
 
   const canApprove = canPerform(ctx.actor, "payroll:approve");
   const canPublish = canPerform(ctx.actor, "payroll:publish");
@@ -25,8 +32,13 @@ export default async function HrPayrollPage() {
     UserService.listEmployees(ctx)
   ]);
 
-  const latestPeriodId = periods[0] ? String((periods[0] as { id: string }).id) : null;
-  const activePeriodDetails = latestPeriodId ? await PayrollService.getPayrollPeriodDetails(ctx, latestPeriodId) : null;
+  const selectedPeriodId =
+    (requestedPeriodId && periods.some((p) => String((p as { id: string }).id) === requestedPeriodId)
+      ? requestedPeriodId
+      : periods[0]
+        ? String((periods[0] as { id: string }).id)
+        : null);
+  const activePeriodDetails = selectedPeriodId ? await PayrollService.getPayrollPeriodDetails(ctx, selectedPeriodId) : null;
 
   return (
     <HrPayrollView

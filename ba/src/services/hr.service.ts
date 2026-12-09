@@ -72,6 +72,14 @@ export class HRService {
     rawInput: {
       title: string;
       department?: string;
+      designation?: string;
+      employmentType?: string;
+      requiredExperience?: string;
+      requiredQualifications?: string;
+      salaryMinRupees?: number | null;
+      salaryMaxRupees?: number | null;
+      priority?: string;
+      closingDate?: string | null;
       teamId?: string | null;
       hiringManagerId?: string | null;
       openingsCount?: number;
@@ -90,6 +98,14 @@ export class HRService {
       .insert({
         title: input.title,
         department: input.department ?? null,
+        designation: rawInput.designation?.trim() || null,
+        employment_type: rawInput.employmentType || "permanent",
+        required_experience: rawInput.requiredExperience?.trim() || null,
+        required_qualifications: rawInput.requiredQualifications?.trim() || null,
+        salary_min_paise: rawInput.salaryMinRupees ? Math.round(rawInput.salaryMinRupees * 100) : null,
+        salary_max_paise: rawInput.salaryMaxRupees ? Math.round(rawInput.salaryMaxRupees * 100) : null,
+        priority: rawInput.priority || "medium",
+        closing_date: rawInput.closingDate || null,
         team_id: input.teamId ?? null,
         hiring_manager_id: input.hiringManagerId ?? null,
         openings_count: input.openingsCount,
@@ -233,6 +249,14 @@ export class HRService {
       phone?: string;
       source?: string;
       resumeFileKey?: string;
+      resumeFileId?: string | null;
+      currentOrganization?: string;
+      currentDesignation?: string;
+      experienceYears?: number | null;
+      expectedCtcRupees?: number | null;
+      noticePeriodDays?: number | null;
+      skills?: string[];
+      educationSummary?: string;
       notes?: string;
     }
   ) {
@@ -252,6 +276,15 @@ export class HRService {
         phone: normalizedPhone,
         source: input.source ?? null,
         resume_file_key: input.resumeFileKey ?? null,
+        resume_file_id: rawInput.resumeFileId ?? null,
+        current_organization: rawInput.currentOrganization?.trim() || null,
+        current_designation: rawInput.currentDesignation?.trim() || null,
+        experience_years: rawInput.experienceYears ?? null,
+        expected_ctc_paise: rawInput.expectedCtcRupees ? Math.round(rawInput.expectedCtcRupees * 100) : null,
+        notice_period_days: rawInput.noticePeriodDays ?? null,
+        skills: Array.isArray(rawInput.skills) ? rawInput.skills : [],
+        education_summary: rawInput.educationSummary?.trim() || null,
+        assigned_recruiter_id: ctx.actor.userId,
         stage: "applied",
         notes: input.notes ?? null,
         created_by: ctx.actor.userId
@@ -380,11 +413,16 @@ export class HRService {
     input: {
       employeeId: string;
       documentType: HrDocumentType;
+      categoryCode?: string | null;
       title: string;
       r2FileKey: string;
       fileName: string;
       fileSizeBytes: number;
+      mimeType?: string | null;
+      fileId?: string | null;
+      issueDate?: string | null;
       expiryDate?: string | null;
+      notes?: string | null;
     }
   ) {
     const scope = requirePermission(ctx.actor, "hr_document:manage");
@@ -416,12 +454,17 @@ export class HRService {
       .insert({
         employee_id: input.employeeId,
         document_type: input.documentType,
+        category_code: input.categoryCode ?? null,
         title: input.title.trim(),
         r2_file_key: input.r2FileKey.trim(),
         file_name: input.fileName.trim(),
         file_size_bytes: Math.round(input.fileSizeBytes),
+        mime_type: input.mimeType ?? null,
+        file_id: input.fileId ?? null,
+        issue_date: input.issueDate ?? null,
         verification_status: "pending",
         expiry_date: input.expiryDate ?? null,
+        notes: input.notes?.trim() || null,
         created_by: ctx.actor.userId
       })
       .select("*")
@@ -764,6 +807,45 @@ export class HRService {
     });
 
     return archived;
+  }
+
+  static async updateEmployeeDocumentMetadata(
+    ctx: ServiceContext,
+    documentId: string,
+    input: { title?: string; expiryDate?: string | null; notes?: string | null; replacementRequired?: boolean }
+  ) {
+    const scope = requirePermission(ctx.actor, "hr_document:manage");
+    assertValidUuid(documentId, "document");
+    const beforeRes = await ctx.db.from("employee_documents").select("*").eq("id", documentId).single();
+    const before = unwrapSupabaseError<Record<string, unknown>>(beforeRes, "Employee document not found");
+    if (scope === "own" && String(before.employee_id) !== ctx.actor.userId) {
+      throw new AppError("FORBIDDEN", "Not authorized to edit this document metadata.", 403);
+    }
+    const upd = await ctx.db
+      .from("employee_documents")
+      .update({
+        title: input.title?.trim() || before.title,
+        expiry_date: input.expiryDate !== undefined ? input.expiryDate : before.expiry_date,
+        notes: input.notes !== undefined ? input.notes : before.notes,
+        replacement_required: input.replacementRequired !== undefined ? input.replacementRequired : before.replacement_required
+      })
+      .eq("id", documentId)
+      .select("*")
+      .single();
+    return unwrapSupabaseError(upd, "Unable to update document metadata");
+  }
+
+  static async restoreEmployeeDocument(ctx: ServiceContext, documentId: string) {
+    const scope = requirePermission(ctx.actor, "hr_document:manage");
+    if (scope !== "all") throw new AppError("FORBIDDEN", "Only HR/Admin can restore archived documents.", 403);
+    assertValidUuid(documentId, "document");
+    const upd = await ctx.db
+      .from("employee_documents")
+      .update({ archived_at: null, archived_by: null })
+      .eq("id", documentId)
+      .select("*")
+      .single();
+    return unwrapSupabaseError(upd, "Unable to restore document");
   }
 
   static async listDocumentCategories(ctx: ServiceContext) {

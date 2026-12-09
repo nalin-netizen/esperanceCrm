@@ -60,7 +60,22 @@ export class LeaveService {
       throw new AppError("OVERLAPPING_LEAVE", "You already have a pending or approved leave covering these dates.", 409);
     }
 
-    const totalDays = input.isHalfDay ? 0.5 : countInclusiveDays(input.startDate, input.endDate);
+    const s = new Date(`${input.startDate}T00:00:00Z`);
+    const e = new Date(`${input.endDate}T00:00:00Z`);
+    let count = 0;
+    const holidays = await ctx.db
+      .from("company_holidays")
+      .select("holiday_date")
+      .gte("holiday_date", input.startDate)
+      .lte("holiday_date", input.endDate);
+    const holidaySet = new Set((holidays.data ?? []).map((h) => String((h as { holiday_date: string }).holiday_date)));
+    const sched = await ctx.db.from("work_schedules").select("weekly_off_days").eq("is_default", true).maybeSingle();
+    const offDays = new Set<number>(Array.isArray((sched.data as { weekly_off_days?: number[] } | null)?.weekly_off_days) ? (sched.data as { weekly_off_days: number[] }).weekly_off_days : [0, 6]);
+    for (let d = new Date(s); d <= e; d.setUTCDate(d.getUTCDate() + 1)) {
+      const iso = d.toISOString().slice(0, 10);
+      if (!offDays.has(d.getUTCDay()) && !holidaySet.has(iso)) count += 1;
+    }
+    const totalDays = input.isHalfDay ? 0.5 : Math.max(1, count || countInclusiveDays(input.startDate, input.endDate));
     const insRes = await ctx.db
       .from("leave_requests")
       .insert({
@@ -78,6 +93,15 @@ export class LeaveService {
       .select("*")
       .single();
     const created = unwrapSupabaseError<Record<string, unknown>>(insRes, "Unable to submit leave request");
+
+    const yr = Number(input.startDate.slice(0, 4)) || new Date().getUTCFullYear();
+    const balCur = await ctx.db.from("leave_balances").select("id, pending_days").eq("user_id", ctx.actor.userId).eq("leave_type", input.leaveType).eq("year", yr).maybeSingle();
+    if (balCur.data) {
+      await ctx.db
+        .from("leave_balances")
+        .update({ pending_days: Number((balCur.data as { pending_days?: number }).pending_days ?? 0) + totalDays })
+        .eq("id", String((balCur.data as { id: string }).id));
+    }
 
     await AuditService.record(ctx, {
       action: "leave.requested",
@@ -124,6 +148,37 @@ export class LeaveService {
         .eq("id", leaveId)
         .select("*")
         .single();
+      const yr = Number(String(existing.start_date).slice(0, 4)) || new Date().getUTCFullYear();
+      const days = Number(existing.total_days ?? 0);
+      const balRes = await ctx.db
+        .from("leave_balances")
+        .select("*")
+        .eq("user_id", ownerId)
+        .eq("leave_type", String(existing.leave_type))
+        .eq("year", yr)
+        .maybeSingle();
+      if (balRes.data && days > 0) {
+        const b = balRes.data as Record<string, unknown>;
+        if (existing.status === "pending") {
+          await ctx.db.from("leave_balances").update({ pending_days: Math.max(0, Number(b.pending_days ?? 0) - days) }).eq("id", String(b.id));
+        } else if (existing.status === "approved") {
+          const nextUsed = Math.max(0, Number(b.used_days ?? 0) - days);
+          const availAfter = Number(b.opening_balance ?? 0) + Number(b.accrued_days ?? 0) + Number(b.carry_forwarded_days ?? 0) + Number(b.adjusted_days ?? 0) - nextUsed;
+          await ctx.db.from("leave_balances").update({ used_days: nextUsed }).eq("id", String(b.id));
+          await ctx.db.from("leave_transactions").insert({
+            user_id: ownerId,
+            leave_type: String(existing.leave_type),
+            year: yr,
+            transaction_type: "reversal",
+            days_delta: days,
+            balance_after: availAfter,
+            leave_request_id: leaveId,
+            reason: "Approved leave cancelled — balance restored",
+            created_by: ctx.actor.userId
+          });
+        }
+      }
+      await ctx.db.from("work_items").update({ status: "cancelled" }).eq("entity_type", "leave_request").eq("entity_id", leaveId);
       return unwrapSupabaseError(res, "Unable to cancel leave request");
     }
 
@@ -151,6 +206,50 @@ export class LeaveService {
       .select("*")
       .single();
     const updated = unwrapSupabaseError<Record<string, unknown>>(updRes, "Unable to update leave request");
+
+    const yr = Number(String(existing.start_date).slice(0, 4)) || new Date().getUTCFullYear();
+    const days = Number(existing.total_days ?? 0);
+    const balRes = await ctx.db
+      .from("leave_balances")
+      .select("*")
+      .eq("user_id", ownerId)
+      .eq("leave_type", String(existing.leave_type))
+      .eq("year", yr)
+      .maybeSingle();
+    if (balRes.data && days > 0) {
+      const b = balRes.data as Record<string, unknown>;
+      const nextPending = Math.max(0, Number(b.pending_days ?? 0) - days);
+      const nextUsed = nextStatus === "approved" ? Number(b.used_days ?? 0) + days : Number(b.used_days ?? 0);
+      const availAfter = Number(b.opening_balance ?? 0) + Number(b.accrued_days ?? 0) + Number(b.carry_forwarded_days ?? 0) + Number(b.adjusted_days ?? 0) - nextUsed;
+      await ctx.db.from("leave_balances").update({ pending_days: nextPending, used_days: nextUsed }).eq("id", String(b.id));
+      if (nextStatus === "approved") {
+        await ctx.db.from("leave_transactions").insert({
+          user_id: ownerId,
+          leave_type: String(existing.leave_type),
+          year: yr,
+          transaction_type: "debit",
+          days_delta: -days,
+          balance_after: availAfter,
+          leave_request_id: leaveId,
+          reason: `Approved ${String(existing.leave_type)} leave (${String(existing.start_date)} to ${String(existing.end_date)})`,
+          created_by: ctx.actor.userId
+        });
+      }
+    }
+    if (nextStatus === "approved") {
+      await ctx.db.from("work_items").insert({
+        owner_id: ownerId,
+        title: `Leave: ${String(existing.leave_type).replace(/_/g, " ")} (${String(existing.total_days)}d)`,
+        item_type: "event",
+        status: "scheduled",
+        priority: "medium",
+        start_at: `${String(existing.start_date)}T09:30:00+05:30`,
+        due_at: `${String(existing.end_date)}T18:30:00+05:30`,
+        entity_type: "leave_request",
+        entity_id: leaveId,
+        created_by: ctx.actor.userId
+      });
+    }
 
     const todayIst = toIstDateString();
     if (nextStatus === "approved" && String(existing.start_date) <= todayIst && String(existing.end_date) >= todayIst && !existing.is_half_day) {

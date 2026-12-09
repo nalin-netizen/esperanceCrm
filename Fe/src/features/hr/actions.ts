@@ -42,6 +42,8 @@ export async function createCandidateAction(payload: {
   email: string;
   phone?: string;
   source?: string;
+  resumeFileKey?: string;
+  resumeFileId?: string | null;
 }) {
   return runAction(async () => {
     const ctx = await requireServiceContext();

@@ -35,6 +35,7 @@ import {
 } from "./actions";
 
 import { callAction } from "@/lib/action-result";
+import { uploadPrivateHrFile } from "./hr-file-helpers";
 import { convertCandidateToOnboardingAction } from "./hrms-actions";
 const CANDIDATE_STAGES: CandidateStage[] = ["applied", "screening", "interview", "offer", "joined", "rejected"];
 
@@ -115,6 +116,7 @@ export function RecruitmentBoardView({
     phone: "",
     source: "LinkedIn"
   });
+  const [resumeFile, setResumeFile] = React.useState<File | null>(null);
   const [interviewForm, setInterviewForm] = React.useState({
     roundName: "Technical Round 1",
     scheduledAt: ""
@@ -160,16 +162,27 @@ export function RecruitmentBoardView({
     }
     setHrBusy(true);
     try {
+      let resumeFileKey: string | undefined;
+      let resumeFileId: string | null = null;
+      if (resumeFile) {
+        const uploaded = await uploadPrivateHrFile(resumeFile, "candidate_resume", parsed.data.jobOpeningId);
+        if (!uploaded) return;
+        resumeFileKey = uploaded.objectKey;
+        resumeFileId = uploaded.fileId;
+      }
       await callAction(createCandidateAction({
         jobOpeningId: parsed.data.jobOpeningId,
         fullName: parsed.data.fullName,
         email: parsed.data.email,
         phone: parsed.data.phone ?? undefined,
-        source: parsed.data.source ?? undefined
+        source: parsed.data.source ?? undefined,
+        resumeFileKey,
+        resumeFileId
       }));
       toast.success("Candidate added.");
       setDrawerOpen(false);
       setCandForm((f) => ({ ...f, fullName: "", email: "", phone: "" }));
+      setResumeFile(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to add candidate");
     } finally {
@@ -585,6 +598,7 @@ export function RecruitmentBoardView({
           <FormField label="Email" required><Input required type="email" value={candForm.email} onChange={(e) => setCandForm({ ...candForm, email: e.target.value })} /></FormField>
           <FormField label="Phone"><Input value={candForm.phone} onChange={(e) => setCandForm({ ...candForm, phone: e.target.value })} /></FormField>
           <FormField label="Source"><Input value={candForm.source} onChange={(e) => setCandForm({ ...candForm, source: e.target.value })} /></FormField>
+          <FormField label="Resume (Stored in Private R2)"><Input type="file" accept=".pdf,.doc,.docx" onChange={(e) => setResumeFile(e.target.files?.[0] ?? null)} /></FormField>
           <div className="flex justify-end gap-2 border-t border-border pt-4">
             <Button variant="outline" onClick={() => setDrawerOpen(false)}>Cancel</Button>
             <Button type="submit" disabled={hrBusy}>{hrBusy ? "Adding..." : "Add Candidate"}</Button>

@@ -196,8 +196,19 @@ export function HrDocumentsView({
           <FormField label="Expiry Date (if applicable)">
             <Input type="date" value={form.expiryDate} onChange={(e) => setForm({ ...form, expiryDate: e.target.value })} />
           </FormField>
-          <FormField label="Select Private Document (PDF / PNG / JPG, max 15 MB)" required>
-            <Input required type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <FormField label="Select or Drag & Drop Private Document (PDF / PNG / JPG, max 15 MB)" required>
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const f = e.dataTransfer.files?.[0];
+                if (f) setFile(f);
+              }}
+              className="rounded-lg border border-dashed border-border p-3"
+            >
+              <Input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              {file ? <p className="mt-1 text-xs text-foreground">Selected: {file.name} ({Math.round(file.size / 1024)} KB)</p> : null}
+            </div>
           </FormField>
           <p className="text-xs text-muted-foreground">Stored in private Cloudflare R2 with opaque non-PII object keys. Never upload raw unmasked Aadhaar images unless approved.</p>
           <div className="flex justify-end gap-2">

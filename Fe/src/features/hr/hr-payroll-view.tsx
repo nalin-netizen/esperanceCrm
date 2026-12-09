@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { Calculator, Check, CheckCircle2, Download, FileText, Lock, Plus, Send, ShieldAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate, formatInrFromPaise } from "@esperance/ba/shared";
@@ -43,6 +44,7 @@ export function HrPayrollView({
   canApprove: boolean;
   canPublish: boolean;
 }) {
+  const router = useRouter();
   const [tab, setTab] = React.useState<"runs" | "compensation" | "reimbursements" | "statutory" | "payslips">("runs");
   const [busy, setBusy] = React.useState(false);
   const [periodDrawer, setPeriodDrawer] = React.useState(false);
@@ -94,11 +96,23 @@ export function HrPayrollView({
           {activePeriod ? (
             <Card>
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle className="text-base">
-                    Period {String(activePeriod.period_code)} ({formatDate(String(activePeriod.start_date))} – {formatDate(String(activePeriod.end_date))})
-                  </CardTitle>
-                  <p className="mt-1 text-xs text-muted-foreground">Status: <StatusBadge value={String(activePeriod.status)} /></p>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SelectNative
+                      aria-label="Select payroll period"
+                      className="h-8 w-36 font-mono text-xs"
+                      value={String(activePeriod.id)}
+                      onChange={(e) => router.push(`/hr/payroll?periodId=${encodeURIComponent(e.target.value)}`)}
+                    >
+                      {periods.map((p) => (
+                        <option key={String(p.id)} value={String(p.id)}>{String(p.period_code)}</option>
+                      ))}
+                    </SelectNative>
+                    <CardTitle className="text-base">
+                      ({formatDate(String(activePeriod.start_date))} – {formatDate(String(activePeriod.end_date))})
+                    </CardTitle>
+                  </div>
+                  <p className="text-xs text-muted-foreground">Status: <StatusBadge value={String(activePeriod.status)} /></p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {!["locked", "paid", "published"].includes(String(activePeriod.status)) ? (
