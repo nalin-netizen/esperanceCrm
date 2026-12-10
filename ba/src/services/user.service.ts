@@ -23,6 +23,7 @@ import {
 } from "@ba/validation";
 import { AuditService } from "./audit.service";
 import { AttendanceService } from "./attendance.service";
+import { FileService } from "./file.service";
 import { assertValidOptionalUuid, assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
 
 export type EmployeeListRow = {
@@ -522,11 +523,19 @@ export class UserService {
       .from("profiles")
       .update({
         full_name: input.fullName,
+        ...(input.preferredName !== undefined ? { preferred_name: input.preferredName?.trim() || null } : {}),
         phone: normalizedPhone,
         designation: input.designation ?? null,
         department: input.department ?? null,
         ...(matchedDepartmentId !== undefined ? { department_id: matchedDepartmentId } : {}),
-        joining_date: input.joiningDate?.trim() || before.joining_date
+        joining_date: input.joiningDate?.trim() || before.joining_date,
+        ...(input.employmentType !== undefined ? { employment_type: input.employmentType } : {}),
+        ...(input.workLocationBase !== undefined ? { work_location_base: input.workLocationBase?.trim() || null } : {}),
+        ...(input.workScheduleId !== undefined ? { work_schedule_id: input.workScheduleId?.trim() || null } : {}),
+        ...(input.probationStartDate !== undefined ? { probation_start_date: input.probationStartDate?.trim() || null } : {}),
+        ...(input.probationEndDate !== undefined ? { probation_end_date: input.probationEndDate?.trim() || null } : {}),
+        ...(input.confirmationDate !== undefined ? { confirmation_date: input.confirmationDate?.trim() || null } : {}),
+        ...(input.noticePeriodDays !== undefined ? { notice_period_days: input.noticePeriodDays } : {})
       })
       .eq("id", targetUserId)
       .select("*")
@@ -1260,8 +1269,28 @@ export class UserService {
 
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
 
+    // Gather employee-owned R2 files prior to cleaning up database references
+    const empFilesRes = await dbClient
+      .from("files")
+      .select("id")
+      .eq("entity_id", targetUserId)
+      .neq("status", "deleted");
+    const docFilesRes = await dbClient
+      .from("employee_documents")
+      .select("file_id")
+      .eq("employee_id", targetUserId)
+      .not("file_id", "is", null);
+
+    const fileIdsToDelete = Array.from(
+      new Set([
+        ...((empFilesRes.data ?? []) as Array<{ id: string }>).map((f) => f.id),
+        ...((docFilesRes.data ?? []) as Array<{ file_id: string | null }>).map((d) => d.file_id).filter((x): x is string => Boolean(x))
+      ])
+    );
+
     // Clean up non-historical profile-scoped setup children before deleting the profile
     await Promise.all([
+      dbClient.from("employee_bank_accounts").delete().eq("employee_id", targetUserId),
       dbClient.from("employee_private").delete().eq("employee_id", targetUserId),
       dbClient.from("employee_education").delete().eq("employee_id", targetUserId),
       dbClient.from("employee_experience").delete().eq("employee_id", targetUserId),
@@ -1274,6 +1303,10 @@ export class UserService {
     const delRes = await dbClient.from("profiles").delete().eq("id", targetUserId);
     if (delRes.error) {
       throw new AppError("DELETE_FAILED", delRes.error.message || "Unable to permanently delete employee record.", 500);
+    }
+
+    for (const fid of fileIdsToDelete) {
+      await FileService.deleteFile(ctx, fid, parsed.data.reason).catch(() => undefined);
     }
 
     if (!isSupabaseConfigured()) {
@@ -1298,6 +1331,41 @@ export class UserService {
     });
 
     return { deletedId: targetUserId, employeeCode: target.employee_code };
+  }
+
+  /**
+   * Authorized removal of an employee's profile photograph (`avatar_file_id` + R2 object).
+   */
+  static async removeEmployeeAvatar(ctx: ServiceContext, targetUserId: string, reason = "Photograph removed") {
+    assertValidUuid(targetUserId, "employee");
+    const isSelf = ctx.actor.userId === targetUserId;
+    if (!isSelf && ctx.actor.role !== "admin" && ctx.actor.role !== "hr") {
+      throw new AppError("FORBIDDEN", "Not authorized to remove another employee's photograph.", 403);
+    }
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const beforeRes = await dbClient.from("profiles").select("id, avatar_file_id").eq("id", targetUserId).single();
+    const before = unwrapSupabaseError<{ id: string; avatar_file_id?: string | null }>(beforeRes, "Employee not found");
+
+    const upd = await dbClient
+      .from("profiles")
+      .update({ avatar_file_id: null })
+      .eq("id", targetUserId)
+      .select("id, avatar_file_id")
+      .single();
+    unwrapSupabaseError(upd, "Unable to clear employee avatar");
+
+    if (before.avatar_file_id) {
+      await FileService.deleteFile(ctx, before.avatar_file_id, reason).catch(() => undefined);
+    }
+
+    await AuditService.record(ctx, {
+      action: "user.avatar_removed",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason
+    });
+
+    return { removed: true };
   }
 }
 

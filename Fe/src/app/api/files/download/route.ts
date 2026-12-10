@@ -8,7 +8,8 @@ export async function GET(req: NextRequest) {
 
   try {
     const fileId = req.nextUrl.searchParams.get("fileId") || "";
-    const result = await FileService.requestDownloadUrl(ctx, fileId);
+    const inline = req.nextUrl.searchParams.get("inline") === "1";
+    const result = await FileService.requestDownloadUrl(ctx, fileId, { inline });
     return NextResponse.json(result);
   } catch (err) {
     return handleApiError(err);

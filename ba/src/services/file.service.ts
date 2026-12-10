@@ -4,6 +4,7 @@ import {
   createPresignedUploadUrl,
   createSupabaseSignedDownloadUrl,
   createSupabaseSignedUploadUrl,
+  deleteR2Object,
   generateServerObjectKey,
   isR2Configured,
   isSupabaseStorageAvailable,
@@ -26,6 +27,7 @@ export class FileService {
       filename: string;
       mimeType: string;
       sizeBytes: number;
+      subCategory?: string | null;
     }
   ) {
     if (input.scope === "hr_confidential") {
@@ -60,7 +62,9 @@ export class FileService {
       scope: input.scope,
       entityType: input.entityType,
       actorId: ctx.actor.userId,
-      filename: input.filename
+      filename: input.filename,
+      entityId: input.entityId ?? null,
+      subCategory: input.subCategory ?? null
     });
 
     const useR2 = isR2Configured();
@@ -118,6 +122,7 @@ export class FileService {
     if (
       file.owner_id !== ctx.actor.userId &&
       ctx.actor.role !== "admin" &&
+      ctx.actor.role !== "hr" &&
       ctx.actor.role !== "ops_manager"
     ) {
       throw new AppError("FORBIDDEN", "You are not authorized to verify this file upload.", 403);
@@ -149,11 +154,28 @@ export class FileService {
     return unwrapSupabaseError(upd, "Unable to mark file verified");
   }
 
-  static async requestDownloadUrl(ctx: ServiceContext, fileId: string) {
+  static async requestAvatarUrl(ctx: ServiceContext, fileId: string) {
+    return FileService.requestDownloadUrl(ctx, fileId, {
+      inline: true,
+      expectedEntityType: "employee_avatar"
+    });
+  }
+
+  static async requestDownloadUrl(
+    ctx: ServiceContext,
+    fileId: string,
+    options: { inline?: boolean; expectedEntityType?: string } = {}
+  ) {
     assertActiveActor(ctx.actor);
     assertValidUuid(fileId, "file");
     const fileRes = await ctx.db.from("files").select("*").eq("id", fileId).single();
     const file = unwrapSupabaseError(fileRes, "File not found or inaccessible");
+    if (file.status === "deleted") {
+      throw new AppError("NOT_FOUND", "This file has been permanently deleted.", 404);
+    }
+    if (options.expectedEntityType && file.entity_type !== options.expectedEntityType) {
+      throw new AppError("FORBIDDEN", "This endpoint cannot serve that document category.", 403);
+    }
 
     if (file.bucket_scope === "hr_confidential") {
       if (file.entity_type === "payslip") {
@@ -195,7 +217,7 @@ export class FileService {
         requirePermission(ctx.actor, "hiring:read");
       } else {
         const scope = requirePermission(ctx.actor, "hr_document:read");
-        if (scope === "own" && file.owner_id !== ctx.actor.userId) {
+        if (scope === "own" && file.owner_id !== ctx.actor.userId && file.entity_id !== ctx.actor.userId) {
           throw new AppError("FORBIDDEN", "Not authorized to download this HR file.", 403);
         }
       }
@@ -268,7 +290,8 @@ export class FileService {
       ? await createPresignedDownloadUrl({
           scope: file.bucket_scope as StorageBucketScope,
           objectKey: file.r2_object_key,
-          downloadFilename: file.original_filename
+          downloadFilename: file.original_filename,
+          inline: options.inline
         })
       : useSupabaseStorage
         ? await createSupabaseSignedDownloadUrl({
@@ -281,7 +304,63 @@ export class FileService {
     return {
       downloadUrl: signed.downloadUrl,
       expiresInSeconds: signed.expiresInSeconds,
-      filename: file.original_filename
+      filename: file.original_filename,
+      mimeType: file.mime_type
     };
+  }
+
+  /**
+   * Authorized removal of an R2 object and metadata marking (`status = 'deleted'`).
+   * Used when deleting eligible documents, avatars, or unactivated employee drafts.
+   */
+  static async deleteFile(ctx: ServiceContext, fileId: string, reason = "Authorized removal") {
+    assertActiveActor(ctx.actor);
+    assertValidUuid(fileId, "file");
+    const fileRes = await ctx.db.from("files").select("*").eq("id", fileId).single();
+    const file = unwrapSupabaseError(fileRes, "File metadata not found");
+    if (file.status === "deleted") {
+      return { deletedId: fileId, objectKey: String(file.r2_object_key) };
+    }
+
+    const isSelf = file.owner_id === ctx.actor.userId || file.entity_id === ctx.actor.userId;
+    if (file.bucket_scope === "hr_confidential") {
+      if (file.entity_type === "employee_avatar") {
+        if (!isSelf && ctx.actor.role !== "admin" && ctx.actor.role !== "hr") {
+          throw new AppError("FORBIDDEN", "Not authorized to delete another employee's photograph.", 403);
+        }
+      } else {
+        const scope = requirePermission(ctx.actor, "hr_document:manage");
+        if (scope === "own" && !isSelf) {
+          throw new AppError("FORBIDDEN", "You can only delete your own files.", 403);
+        }
+      }
+    } else if (!isSelf && ctx.actor.role !== "admin" && ctx.actor.role !== "ops_manager") {
+      throw new AppError("FORBIDDEN", "Not authorized to delete this file.", 403);
+    }
+
+    if (isR2Configured()) {
+      await deleteR2Object({
+        scope: file.bucket_scope as StorageBucketScope,
+        objectKey: String(file.r2_object_key)
+      });
+    }
+
+    const upd = await ctx.db
+      .from("files")
+      .update({ status: "deleted" })
+      .eq("id", fileId)
+      .select("id, r2_object_key, status")
+      .single();
+    unwrapSupabaseError(upd, "Unable to finalize file deletion metadata");
+
+    await AuditService.record(ctx, {
+      action: "file.deleted",
+      entityType: "file",
+      entityId: fileId,
+      reason,
+      afterData: { object_key: file.r2_object_key, entity_type: file.entity_type }
+    });
+
+    return { deletedId: fileId, objectKey: String(file.r2_object_key) };
   }
 }

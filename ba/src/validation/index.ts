@@ -146,10 +146,20 @@ export const adminCreateEmployeeSchema = z.object({
 
 export const adminEditEmployeeSchema = z.object({
   fullName: nameField("Full name", 160),
+  preferredName: z.string().trim().max(120).optional().nullable(),
   phone: optionalPhoneField,
   designation: z.string().trim().max(120).optional().nullable(),
   department: z.string().trim().max(120).optional().nullable(),
   joiningDate: optionalCalendarDateField,
+  employmentType: z
+    .enum(["permanent", "probation", "contract", "internship", "consultant", "part_time", "temporary"])
+    .optional(),
+  workLocationBase: z.string().trim().max(120).optional().nullable(),
+  workScheduleId: uuidSchema.optional().nullable().or(z.literal("")),
+  probationStartDate: optionalCalendarDateField,
+  probationEndDate: optionalCalendarDateField,
+  confirmationDate: optionalCalendarDateField,
+  noticePeriodDays: z.number().int().min(0).max(365).optional(),
   reason: z.string().trim().min(3, "Audit reason is required (min 3 characters).").max(500)
 });
 
@@ -165,6 +175,24 @@ export const createCandidateSchema = z.object({
 
 export const upsertEmployeePrivateSchema = z.object({
   salaryCtcPaise: z.number().int().nonnegative().max(1_000_000_000_00).optional().nullable(),
+  preferredName: z.string().trim().max(120).optional().nullable(),
+  dateOfBirth: optionalCalendarDateField,
+  personalEmail: optionalEmailField,
+  phone: optionalPhoneField,
+  alternatePhone: optionalPhoneField,
+  currentAddress: z.string().trim().max(500).optional().nullable(),
+  permanentAddress: z.string().trim().max(500).optional().nullable(),
+  city: z.string().trim().max(120).optional().nullable(),
+  state: z.string().trim().max(120).optional().nullable(),
+  postalCode: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .nullable()
+    .or(z.literal(""))
+    .refine((v) => !v || /^[A-Za-z0-9\s-]{4,12}$/.test(v), "Enter a valid postal / PIN code."),
+  country: z.string().trim().max(80).optional().nullable(),
   bankName: z.string().trim().max(120).optional().nullable(),
   bankAccountLast4: z
     .string()
@@ -187,11 +215,51 @@ export const upsertEmployeePrivateSchema = z.object({
     .nullable()
     .or(z.literal(""))
     .refine((v) => !v || /^[A-Z]{5}\d{4}[A-Z]$/i.test(v), "Enter a valid 10-character PAN number."),
+  aadhaarLast4: z
+    .string()
+    .trim()
+    .optional()
+    .nullable()
+    .or(z.literal(""))
+    .refine((v) => !v || /^\d{4}$/.test(v), "Only masked last 4 digits of Aadhaar may be stored."),
   emergencyContactName: z.string().trim().max(160).optional().nullable(),
   emergencyContactRelation: z.string().trim().max(80).optional().nullable(),
   emergencyContactPhone: optionalPhoneField,
   personalAddress: z.string().trim().max(500).optional().nullable()
 });
+
+export const upsertEmployeeBankAccountSchema = z
+  .object({
+    id: uuidSchema.optional().nullable(),
+    employeeId: uuidSchema.optional().nullable(),
+    onboardingId: uuidSchema.optional().nullable(),
+    accountHolderName: nameField("Account holder name", 160),
+    bankName: nameField("Bank name", 120),
+    branchName: z.string().trim().max(120).optional().nullable(),
+    accountType: z.enum(["savings", "current", "salary", "other"]).default("savings"),
+    accountNumber: z
+      .string()
+      .trim()
+      .regex(/^\d{6,20}$/, "Bank account number must be 6 to 20 digits."),
+    confirmAccountNumber: z.string().trim().min(6, "Confirm bank account number."),
+    ifscCode: z
+      .string()
+      .trim()
+      .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/i, "Enter a valid 11-character IFSC code (e.g. HDFC0001234)."),
+    effectiveDate: optionalCalendarDateField,
+    proofFileId: uuidSchema.optional().nullable().or(z.literal("")),
+    proofDocumentId: uuidSchema.optional().nullable().or(z.literal("")),
+    isPrimary: z.boolean().default(true),
+    notes: z.string().trim().max(500).optional().nullable()
+  })
+  .refine((v) => v.accountNumber === v.confirmAccountNumber, {
+    message: "Account number and confirmation must match exactly.",
+    path: ["confirmAccountNumber"]
+  })
+  .refine((v) => Boolean(v.employeeId || v.onboardingId), {
+    message: "Employee or onboarding identifier is required.",
+    path: ["employeeId"]
+  });
 
 export const updateClientSchema = z.object({
   companyName: nameField("Company name", 200),

@@ -4,6 +4,7 @@ export * from "./perf";
 export * from "./pdf-generator";
 export * from "./qr-matrix";
 export * from "./id-card-renderer";
+export * from "./crypto-vault";
 
 import crypto from "node:crypto";
 import { toZonedTime, formatInTimeZone } from "date-fns-tz";

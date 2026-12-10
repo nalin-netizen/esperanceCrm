@@ -1,60 +1,97 @@
 "use client";
 
 import * as React from "react";
-import { Check, CheckCircle2, Plus, Save, UserCheck } from "lucide-react";
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Plus, Save, Trash2, UserCheck } from "lucide-react";
 import { toast } from "sonner";
-import { ALL_ROLES, ROLE_LABELS, type AppRole } from "@esperance/ba/shared";
+import { ALL_ROLES, humanizeValue, ROLE_LABELS, type AppRole } from "@esperance/ba/shared";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
+import { ReasonDialog } from "@/components/shared/reason-dialog";
 import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea, tabButtonClass } from "@/components/ui/primitives";
 import { callAction } from "@/lib/action-result";
+import { EmployeeBankAccountsPanel } from "./employee-bank-accounts-panel";
+import { EmployeeDocumentsVault } from "./employee-documents-vault";
+import { EmployeeEducationExperiencePanel } from "./employee-profile-panels";
 import {
   activateEmployeeFromOnboardingAction,
   addEmployeeCertificationAction,
-  addEmployeeEducationAction,
-  addEmployeeExperienceAction,
   createDepartmentAction,
   createDesignationAction,
+  deleteOnboardingDraftAction,
+  getOnboardingDetailsAction,
   saveOnboardingDraftAction
 } from "./hrms-actions";
 
 const STEPS = [
-  "Personal",
-  "Employment",
-  "Education",
-  "Experience",
-  "Identity & KYC",
-  "Bank & Statutory",
-  "Salary Structure",
-  "Skills & Certs",
-  "Review",
-  "ID Card & Activate"
+  "Personal Information",
+  "Employment Details",
+  "Education & Experience",
+  "Identity & Documents",
+  "Bank Account Details",
+  "Salary & Compensation",
+  "Letters & ID Card",
+  "Role & Auth Setup",
+  "Review & Complete"
 ] as const;
 
 type Row = Record<string, unknown>;
 
+interface OnboardingDetailsState {
+  education: Row[];
+  experience: Row[];
+  certifications: Row[];
+  documents: Row[];
+  bankAccounts: Row[];
+  progress: {
+    percent: number;
+    overallStatus: string;
+    sections: Array<{ key: string; label: string; status: string; details: string }>;
+  } | null;
+}
+
 export function HrOnboardingView({
   initialRecords,
+  initialDetails = null,
   departments,
   designations,
+  workLocations = [],
+  workSchedules = [],
+  documentCategories = [],
   teams,
   managers,
-  canActivate
+  canActivate,
+  canVerify = false
 }: {
   initialRecords: Row[];
+  initialDetails?: Record<string, unknown> | null;
   departments: Row[];
   designations: Row[];
+  workLocations?: Row[];
+  workSchedules?: Row[];
+  documentCategories?: Row[];
   teams: Array<{ id: string; name: string }>;
   managers: Array<{ id: string; full_name: string }>;
   canActivate: boolean;
+  canVerify?: boolean;
 }) {
+  const [records, setRecords] = React.useState<Row[]>(initialRecords);
   const [selected, setSelected] = React.useState<Row | null>(initialRecords[0] ?? null);
-  const [step, setStep] = React.useState<number>(Number(initialRecords[0]?.current_step ?? 1));
+  const [step, setStep] = React.useState<number>(Math.min(9, Math.max(1, Number(initialRecords[0]?.current_step ?? 1))));
   const [busy, setBusy] = React.useState(false);
   const [deptDrawer, setDeptDrawer] = React.useState(false);
   const [deptForm, setDeptForm] = React.useState({ name: "", code: "", description: "" });
   const [desDrawer, setDesDrawer] = React.useState(false);
   const [desForm, setDesForm] = React.useState({ name: "", code: "", description: "" });
+  const [deleteTarget, setDeleteTarget] = React.useState<Row | null>(null);
   const [activatedBanner, setActivatedBanner] = React.useState<{ email: string; tempPw: string } | null>(null);
+
+  const [details, setDetails] = React.useState<OnboardingDetailsState>(() => ({
+    education: ((initialDetails?.education as Row[]) ?? []),
+    experience: ((initialDetails?.experience as Row[]) ?? []),
+    certifications: ((initialDetails?.certifications as Row[]) ?? []),
+    documents: ((initialDetails?.documents as Row[]) ?? []),
+    bankAccounts: ((initialDetails?.bankAccounts as Row[]) ?? []),
+    progress: (initialDetails?.progress as OnboardingDetailsState["progress"]) ?? null
+  }));
 
   const draft = ((selected?.draft_payload ?? {}) as Record<string, unknown>);
   const [form, setForm] = React.useState({
@@ -70,6 +107,7 @@ export function HrOnboardingView({
     city: String(draft.city ?? ""),
     state: String(draft.state ?? ""),
     postalCode: String(draft.postalCode ?? ""),
+    country: String(draft.country ?? "India"),
     emergencyContactName: String(draft.emergencyContactName ?? ""),
     emergencyContactRelation: String(draft.emergencyContactRelation ?? ""),
     emergencyContactPhone: String(draft.emergencyContactPhone ?? ""),
@@ -77,6 +115,8 @@ export function HrOnboardingView({
     department: String(selected?.department ?? ""),
     designation: String(selected?.designation ?? ""),
     employmentType: String(selected?.employment_type ?? "permanent"),
+    workLocationBase: String(selected?.work_location_base ?? draft.workLocationBase ?? "Hyderabad HQ"),
+    workScheduleId: String(selected?.work_schedule_id ?? draft.workScheduleId ?? ""),
     joiningDate: String(selected?.joining_date ?? ""),
     noticePeriodDays: String(draft.noticePeriodDays ?? "30"),
     panNumber: String(draft.panNumber ?? ""),
@@ -84,24 +124,44 @@ export function HrOnboardingView({
     uanNumber: String(draft.uanNumber ?? ""),
     epfNumber: String(draft.epfNumber ?? ""),
     esicNumber: String(draft.esicNumber ?? ""),
-    bankName: String(draft.bankName ?? ""),
-    bankBranch: String(draft.bankBranch ?? ""),
-    accountHolderName: String(draft.accountHolderName ?? ""),
-    bankAccountNumber: String(draft.bankAccountNumber ?? ""),
-    ifscCode: String(draft.ifscCode ?? ""),
     status: String(selected?.status ?? "draft")
   });
 
-  const [eduForm, setEduForm] = React.useState({ qualification: "Bachelor's", degree: "", specialization: "", institution: "", completionYear: "" });
-  const [expForm, setExpForm] = React.useState({ organizationName: "", designation: "", startDate: "", endDate: "", responsibilities: "" });
-  const [certForm, setCertForm] = React.useState({ kind: "skill" as "skill" | "certification" | "language" | "training", name: "", issuer: "", proficiency: "" });
-  const [activateForm, setActivateForm] = React.useState({ workEmail: "", role: "sdr" as AppRole, teamId: "", reportingManagerId: "", joiningDate: "" });
+  const [certForm, setCertForm] = React.useState({
+    kind: "skill" as "skill" | "certification" | "language" | "training",
+    name: "",
+    issuer: "",
+    proficiency: ""
+  });
+  const [activateForm, setActivateForm] = React.useState({
+    workEmail: String(selected?.work_email ?? ""),
+    role: (selected?.target_role as AppRole) ?? "sdr",
+    teamId: "",
+    reportingManagerId: "",
+    joiningDate: String(selected?.joining_date ?? "")
+  });
 
-  const loadRecord = (r: Row | null) => {
+  const refreshSelectedDetails = async (onboardingId: string) => {
+    try {
+      const res = await callAction(getOnboardingDetailsAction(onboardingId));
+      setDetails({
+        education: res.education as Row[],
+        experience: res.experience as Row[],
+        certifications: res.certifications as Row[],
+        documents: res.documents as Row[],
+        bankAccounts: res.bankAccounts as unknown as Row[],
+        progress: res.progress
+      });
+    } catch {
+      // preserve current state if refresh fails transiently
+    }
+  };
+
+  const loadRecord = async (r: Row | null) => {
     setSelected(r);
     setActivatedBanner(null);
     const d = ((r?.draft_payload ?? {}) as Record<string, unknown>);
-    setStep(Number(r?.current_step ?? 1));
+    setStep(r ? Math.min(9, Math.max(1, Number(r.current_step ?? 1))) : 1);
     setForm({
       fullName: String(r?.full_name ?? ""),
       preferredName: String(d.preferredName ?? ""),
@@ -115,6 +175,7 @@ export function HrOnboardingView({
       city: String(d.city ?? ""),
       state: String(d.state ?? ""),
       postalCode: String(d.postalCode ?? ""),
+      country: String(d.country ?? "India"),
       emergencyContactName: String(d.emergencyContactName ?? ""),
       emergencyContactRelation: String(d.emergencyContactRelation ?? ""),
       emergencyContactPhone: String(d.emergencyContactPhone ?? ""),
@@ -122,6 +183,8 @@ export function HrOnboardingView({
       department: String(r?.department ?? ""),
       designation: String(r?.designation ?? ""),
       employmentType: String(r?.employment_type ?? "permanent"),
+      workLocationBase: String(r?.work_location_base ?? d.workLocationBase ?? "Hyderabad HQ"),
+      workScheduleId: String(r?.work_schedule_id ?? d.workScheduleId ?? ""),
       joiningDate: String(r?.joining_date ?? ""),
       noticePeriodDays: String(d.noticePeriodDays ?? "30"),
       panNumber: String(d.panNumber ?? ""),
@@ -129,11 +192,6 @@ export function HrOnboardingView({
       uanNumber: String(d.uanNumber ?? ""),
       epfNumber: String(d.epfNumber ?? ""),
       esicNumber: String(d.esicNumber ?? ""),
-      bankName: String(d.bankName ?? ""),
-      bankBranch: String(d.bankBranch ?? ""),
-      accountHolderName: String(d.accountHolderName ?? ""),
-      bankAccountNumber: String(d.bankAccountNumber ?? ""),
-      ifscCode: String(d.ifscCode ?? ""),
       status: String(r?.status ?? "draft")
     });
     setActivateForm({
@@ -143,6 +201,11 @@ export function HrOnboardingView({
       reportingManagerId: "",
       joiningDate: String(r?.joining_date ?? "")
     });
+    if (r?.id) {
+      await refreshSelectedDetails(String(r.id));
+    } else {
+      setDetails({ education: [], experience: [], certifications: [], documents: [], bankAccounts: [], progress: null });
+    }
   };
 
   const saveDraft = async (nextStep = step, nextStatus?: string) => {
@@ -152,7 +215,8 @@ export function HrOnboardingView({
     }
     setBusy(true);
     try {
-      const saved = await callAction(saveOnboardingDraftAction({
+      const saved = await callAction(
+        saveOnboardingDraftAction({
           id: selected ? String(selected.id) : null,
           fullName: form.fullName,
           workEmail: form.workEmail || null,
@@ -162,6 +226,8 @@ export function HrOnboardingView({
           department: form.department || null,
           designation: form.designation || null,
           employmentType: form.employmentType,
+          workLocationBase: form.workLocationBase || null,
+          workScheduleId: form.workScheduleId || null,
           joiningDate: form.joiningDate || null,
           status: (nextStatus ?? form.status) as never,
           currentStep: nextStep,
@@ -169,9 +235,16 @@ export function HrOnboardingView({
         })
       );
       if (saved) {
-        toast.success("Onboarding draft saved in Supabase.");
-        loadRecord(saved as Row);
+        const rec = saved as Row;
+        setRecords((prev) => {
+          const exists = prev.some((p) => String(p.id) === String(rec.id));
+          return exists ? prev.map((p) => (String(p.id) === String(rec.id) ? rec : p)) : [rec, ...prev];
+        });
+        toast.success("Onboarding draft persisted in Supabase.");
+        await loadRecord(rec);
       }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save onboarding draft.");
     } finally {
       setBusy(false);
     }
@@ -182,7 +255,8 @@ export function HrOnboardingView({
     if (!selected) return;
     setBusy(true);
     try {
-      const res = await callAction(activateEmployeeFromOnboardingAction(String(selected.id), {
+      const res = await callAction(
+        activateEmployeeFromOnboardingAction(String(selected.id), {
           workEmail: activateForm.workEmail || form.workEmail,
           role: activateForm.role,
           teamId: activateForm.teamId || null,
@@ -196,17 +270,23 @@ export function HrOnboardingView({
           email: activateForm.workEmail || form.workEmail,
           tempPw: String((res as { temporaryPassword: string }).temporaryPassword)
         });
+        await refreshSelectedDetails(String(selected.id));
       }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to activate employee account.");
     } finally {
       setBusy(false);
     }
   };
 
+  const currentOnboardingId = selected ? String(selected.id) : null;
+  const linkedEmployeeId = (selected?.employee_id as string | null) ?? null;
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Employee Onboarding"
-        description="10-step persistent onboarding wizard saved to Supabase with Salary assignment, ID Card readiness, and Admin account activation."
+        description="9-step persistent Supabase + private Cloudflare R2 employee onboarding with live section status, documents, encrypted banking, and Admin account activation."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => setDeptDrawer(true)}>
@@ -215,38 +295,50 @@ export function HrOnboardingView({
             <Button variant="outline" size="sm" onClick={() => setDesDrawer(true)}>
               <Plus className="h-4 w-4" /> Add Designation
             </Button>
-            <Button size="sm" onClick={() => loadRecord(null)}>
+            <Button size="sm" onClick={() => void loadRecord(null)}>
               <Plus className="h-4 w-4" /> New Onboarding Draft
             </Button>
           </div>
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[290px_1fr]">
         <Card>
-          <CardHeader><CardTitle className="text-sm">Onboarding Queue ({initialRecords.length})</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-sm">Onboarding Queue ({records.length})</CardTitle></CardHeader>
           <CardContent className="space-y-2">
-            {initialRecords.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No onboarding drafts yet. Create one or convert a selected candidate from Recruitment.</p>
+            {records.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No onboarding drafts yet. Create a new draft or convert a selected candidate from Recruitment.</p>
             ) : (
-              initialRecords.map((rec) => {
+              records.map((rec) => {
                 const active = selected && String(selected.id) === String(rec.id);
+                const canDeleteDraft = rec.status !== "completed" && !rec.employee_id;
                 return (
-                  <button
+                  <div
                     key={String(rec.id)}
-                    type="button"
-                    onClick={() => loadRecord(rec)}
-                    className={`w-full rounded-lg border p-3 text-left transition-colors ${active ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"}`}
+                    className={`rounded-lg border p-3 transition-colors ${active ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"}`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">{String(rec.full_name)}</span>
-                      <span className="text-xs font-mono text-muted-foreground">{String(rec.completion_percent ?? 0)}%</span>
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                      <span>{String(rec.designation || rec.target_role)}</span>
-                      <StatusBadge value={String(rec.status)} />
-                    </div>
-                  </button>
+                    <button type="button" onClick={() => void loadRecord(rec)} className="w-full text-left">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-foreground">{String(rec.full_name)}</span>
+                        <span className="text-xs font-mono text-muted-foreground">{String(rec.completion_percent ?? 0)}%</span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>{String(rec.designation || rec.target_role)}</span>
+                        <StatusBadge value={String(rec.status)} />
+                      </div>
+                    </button>
+                    {canDeleteDraft ? (
+                      <div className="mt-2 flex justify-end border-t border-border/60 pt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(rec)}
+                          className="inline-flex items-center gap-1 text-[11px] text-[var(--danger)] hover:underline"
+                        >
+                          <Trash2 className="h-3 w-3" /> Delete Draft
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })
             )}
@@ -256,11 +348,18 @@ export function HrOnboardingView({
         <Card>
           <CardHeader className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle>{selected ? `Onboarding: ${String(selected.full_name)}` : "New Employee Onboarding Draft"}</CardTitle>
+              <div>
+                <CardTitle>{selected ? `Onboarding: ${String(selected.full_name)}` : "New Employee Onboarding Draft"}</CardTitle>
+                {details.progress ? (
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Live completion: <strong>{details.progress.percent}%</strong> · Status: <strong>{details.progress.overallStatus}</strong>
+                  </p>
+                ) : null}
+              </div>
               <div className="flex items-center gap-2">
                 {selected ? <StatusBadge value={String(selected.status)} /> : null}
                 {selected?.status !== "completed" ? (
-                  <Button size="sm" disabled={busy} onClick={() => saveDraft(step)}>
+                  <Button size="sm" disabled={busy} onClick={() => void saveDraft(step)}>
                     <Save className="h-4 w-4" /> {busy ? "Saving..." : "Save Draft"}
                   </Button>
                 ) : null}
@@ -279,7 +378,8 @@ export function HrOnboardingView({
               ))}
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
+
+          <CardContent className="space-y-5">
             {activatedBanner ? (
               <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm">
                 <p className="font-semibold text-foreground">Account Activated — Share Temporary Password Securely Once</p>
@@ -287,24 +387,35 @@ export function HrOnboardingView({
               </div>
             ) : null}
 
+            {/* Step 1: Personal Information */}
             {step === 1 ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="Legal Full Name" required><Input value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></FormField>
-                <FormField label="Preferred Name"><Input value={form.preferredName} onChange={(e) => setForm({ ...form, preferredName: e.target.value })} /></FormField>
-                <FormField label="Personal Email"><Input type="email" value={form.personalEmail} onChange={(e) => setForm({ ...form, personalEmail: e.target.value })} /></FormField>
-                <FormField label="Mobile Number"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></FormField>
-                <FormField label="Date of Birth"><Input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></FormField>
-                <FormField label="City"><Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></FormField>
-                <FormField label="Current Address"><Input value={form.currentAddress} onChange={(e) => setForm({ ...form, currentAddress: e.target.value })} /></FormField>
-                <FormField label="Emergency Contact Name"><Input value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} /></FormField>
-                <FormField label="Emergency Relation"><Input value={form.emergencyContactRelation} onChange={(e) => setForm({ ...form, emergencyContactRelation: e.target.value })} /></FormField>
-                <FormField label="Emergency Phone"><Input value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} /></FormField>
+              <div className="space-y-4">
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <FormField label="Legal Full Name" required><Input value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></FormField>
+                  <FormField label="Preferred Name"><Input value={form.preferredName} onChange={(e) => setForm({ ...form, preferredName: e.target.value })} /></FormField>
+                  <FormField label="Date of Birth"><Input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></FormField>
+                  <FormField label="Personal Email"><Input type="email" value={form.personalEmail} onChange={(e) => setForm({ ...form, personalEmail: e.target.value })} /></FormField>
+                  <FormField label="Mobile Number"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+9198XXXXXXXX" /></FormField>
+                  <FormField label="Alternate Phone"><Input value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} /></FormField>
+                  <FormField label="City"><Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></FormField>
+                  <FormField label="State"><Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} /></FormField>
+                  <FormField label="PIN / Postal Code"><Input value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} /></FormField>
+                  <FormField label="Country"><Input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} /></FormField>
+                  <FormField label="Emergency Contact Name"><Input value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} /></FormField>
+                  <FormField label="Emergency Relationship"><Input value={form.emergencyContactRelation} onChange={(e) => setForm({ ...form, emergencyContactRelation: e.target.value })} /></FormField>
+                  <FormField label="Emergency Contact Phone"><Input value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} /></FormField>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <FormField label="Current Address"><Textarea rows={2} value={form.currentAddress} onChange={(e) => setForm({ ...form, currentAddress: e.target.value })} /></FormField>
+                  <FormField label="Permanent Address"><Textarea rows={2} value={form.permanentAddress} onChange={(e) => setForm({ ...form, permanentAddress: e.target.value })} /></FormField>
+                </div>
               </div>
             ) : null}
 
+            {/* Step 2: Employment Details */}
             {step === 2 ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="Work Email"><Input type="email" value={form.workEmail} onChange={(e) => setForm({ ...form, workEmail: e.target.value })} /></FormField>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <FormField label="Official Work Email"><Input type="email" value={form.workEmail} onChange={(e) => setForm({ ...form, workEmail: e.target.value })} /></FormField>
                 <FormField label="Target Role">
                   <SelectNative value={form.targetRole} onChange={(e) => setForm({ ...form, targetRole: e.target.value as AppRole })}>
                     {ALL_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
@@ -313,6 +424,9 @@ export function HrOnboardingView({
                 <FormField label="Department">
                   <SelectNative value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
                     <option value="">Select department...</option>
+                    {form.department && !departments.some((d) => String(d.name) === form.department) ? (
+                      <option value={form.department}>{form.department}</option>
+                    ) : null}
                     {departments.map((d) => <option key={String(d.id)} value={String(d.name)}>{String(d.name)}</option>)}
                   </SelectNative>
                 </FormField>
@@ -328,8 +442,23 @@ export function HrOnboardingView({
                 <FormField label="Employment Type">
                   <SelectNative value={form.employmentType} onChange={(e) => setForm({ ...form, employmentType: e.target.value })}>
                     {["permanent", "probation", "contract", "internship", "consultant", "part_time", "temporary"].map((t) => (
-                      <option key={t} value={t}>{t}</option>
+                      <option key={t} value={t}>{humanizeValue(t)}</option>
                     ))}
+                  </SelectNative>
+                </FormField>
+                <FormField label="Work Location">
+                  <SelectNative value={form.workLocationBase} onChange={(e) => setForm({ ...form, workLocationBase: e.target.value })}>
+                    <option value="">Select location...</option>
+                    {form.workLocationBase && !workLocations.some((w) => String(w.name) === form.workLocationBase) ? (
+                      <option value={form.workLocationBase}>{form.workLocationBase}</option>
+                    ) : null}
+                    {workLocations.map((w) => <option key={String(w.id)} value={String(w.name)}>{String(w.name)}</option>)}
+                  </SelectNative>
+                </FormField>
+                <FormField label="Work Schedule">
+                  <SelectNative value={form.workScheduleId} onChange={(e) => setForm({ ...form, workScheduleId: e.target.value })}>
+                    <option value="">Default Organization Schedule</option>
+                    {workSchedules.map((s) => <option key={String(s.id)} value={String(s.id)}>{String(s.name)}</option>)}
                   </SelectNative>
                 </FormField>
                 <FormField label="Joining Date"><Input type="date" value={form.joiningDate} onChange={(e) => setForm({ ...form, joiningDate: e.target.value })} /></FormField>
@@ -344,93 +473,106 @@ export function HrOnboardingView({
               </div>
             ) : null}
 
+            {/* Step 3: Education, Previous Employment & Certifications */}
             {step === 3 ? (
-              <div className="space-y-4">
-                {!selected ? <p className="text-sm text-muted-foreground">Save the draft first to attach education records.</p> : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FormField label="Qualification"><Input value={eduForm.qualification} onChange={(e) => setEduForm({ ...eduForm, qualification: e.target.value })} /></FormField>
-                    <FormField label="Degree / Program"><Input value={eduForm.degree} onChange={(e) => setEduForm({ ...eduForm, degree: e.target.value })} /></FormField>
-                    <FormField label="Institution"><Input value={eduForm.institution} onChange={(e) => setEduForm({ ...eduForm, institution: e.target.value })} /></FormField>
-                    <FormField label="Completion Year"><Input type="number" value={eduForm.completionYear} onChange={(e) => setEduForm({ ...eduForm, completionYear: e.target.value })} /></FormField>
-                    <div className="sm:col-span-2">
-                      <Button size="sm" disabled={busy} onClick={async () => {
-                        const res = await callAction(addEmployeeEducationAction({
-                          onboardingId: String(selected.id),
-                          employeeId: (selected.employee_id as string | null) ?? null,
-                          qualification: eduForm.qualification,
-                          degree: eduForm.degree,
-                          specialization: eduForm.specialization || null,
-                          institution: eduForm.institution,
-                          completionYear: eduForm.completionYear ? Number(eduForm.completionYear) : null
-                        }));
-                        if (res) { toast.success("Education record saved."); setEduForm({ qualification: "Bachelor's", degree: "", specialization: "", institution: "", completionYear: "" }); }
-                      }}>
-                        <Plus className="h-4 w-4" /> Add Education Record
+              !currentOnboardingId ? (
+                <p className="text-sm text-muted-foreground">Save the onboarding draft first to add education, previous experience, and certificates.</p>
+              ) : (
+                <div className="space-y-6">
+                  <EmployeeEducationExperiencePanel
+                    employeeId={linkedEmployeeId}
+                    onboardingId={currentOnboardingId}
+                    initialEducation={details.education}
+                    initialExperience={details.experience}
+                    canManage
+                    onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
+                  />
+                  <div className="border-t border-border pt-4 space-y-3">
+                    <p className="text-sm font-semibold text-foreground">Skills & Certifications ({details.certifications.length})</p>
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <SelectNative value={certForm.kind} onChange={(e) => setCertForm({ ...certForm, kind: e.target.value as never })}>
+                        <option value="skill">Skill</option>
+                        <option value="certification">Certification</option>
+                        <option value="language">Language</option>
+                        <option value="training">Training</option>
+                      </SelectNative>
+                      <Input placeholder="Name" value={certForm.name} onChange={(e) => setCertForm({ ...certForm, name: e.target.value })} />
+                      <Input placeholder="Issuer / Board" value={certForm.issuer} onChange={(e) => setCertForm({ ...certForm, issuer: e.target.value })} />
+                      <Button
+                        size="sm"
+                        disabled={busy || !certForm.name.trim()}
+                        onClick={async () => {
+                          await callAction(
+                            addEmployeeCertificationAction({
+                              onboardingId: currentOnboardingId,
+                              employeeId: linkedEmployeeId,
+                              kind: certForm.kind,
+                              name: certForm.name,
+                              issuer: certForm.issuer || null,
+                              proficiency: certForm.proficiency || null
+                            })
+                          );
+                          toast.success("Skill/certification saved.");
+                          setCertForm({ kind: "skill", name: "", issuer: "", proficiency: "" });
+                          await refreshSelectedDetails(currentOnboardingId);
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Skill
                       </Button>
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              )
             ) : null}
 
+            {/* Step 4: Identity Identifiers & Private R2 Documents */}
             {step === 4 ? (
-              <div className="space-y-4">
-                {!selected ? <p className="text-sm text-muted-foreground">Save the draft first to attach previous employment.</p> : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FormField label="Previous Organization"><Input value={expForm.organizationName} onChange={(e) => setExpForm({ ...expForm, organizationName: e.target.value })} /></FormField>
-                    <FormField label="Designation"><Input value={expForm.designation} onChange={(e) => setExpForm({ ...expForm, designation: e.target.value })} /></FormField>
-                    <FormField label="Start Date"><Input type="date" value={expForm.startDate} onChange={(e) => setExpForm({ ...expForm, startDate: e.target.value })} /></FormField>
-                    <FormField label="End Date"><Input type="date" value={expForm.endDate} onChange={(e) => setExpForm({ ...expForm, endDate: e.target.value })} /></FormField>
-                    <div className="sm:col-span-2">
-                      <FormField label="Responsibilities"><Textarea rows={2} value={expForm.responsibilities} onChange={(e) => setExpForm({ ...expForm, responsibilities: e.target.value })} /></FormField>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <Button size="sm" disabled={busy} onClick={async () => {
-                        const res = await callAction(addEmployeeExperienceAction({
-                          onboardingId: String(selected.id),
-                          employeeId: (selected.employee_id as string | null) ?? null,
-                          organizationName: expForm.organizationName,
-                          designation: expForm.designation,
-                          startDate: expForm.startDate,
-                          endDate: expForm.endDate || null,
-                          responsibilities: expForm.responsibilities || null
-                        }));
-                        if (res) { toast.success("Previous employment added."); setExpForm({ organizationName: "", designation: "", startDate: "", endDate: "", responsibilities: "" }); }
-                      }}>
-                        <Plus className="h-4 w-4" /> Add Previous Employment
-                      </Button>
-                    </div>
-                  </div>
+              <div className="space-y-6">
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <FormField label="PAN Number (Encrypted on Activation)"><Input maxLength={10} value={form.panNumber} onChange={(e) => setForm({ ...form, panNumber: e.target.value.toUpperCase() })} placeholder="ABCDE1234F" /></FormField>
+                  <FormField label="Masked Aadhaar Last 4 Only"><Input maxLength={4} value={form.aadhaarLast4} onChange={(e) => setForm({ ...form, aadhaarLast4: e.target.value.replace(/\D/g, "") })} placeholder="1234" /></FormField>
+                  <FormField label="UAN / PF Number (if applicable)"><Input value={form.uanNumber} onChange={(e) => setForm({ ...form, uanNumber: e.target.value })} /></FormField>
+                </div>
+                {!currentOnboardingId ? (
+                  <p className="text-sm text-muted-foreground">Save the draft first to upload Identity Proof, PAN Card, Photograph, Address Proof, Resume, or Agreements into private Cloudflare R2.</p>
+                ) : (
+                  <EmployeeDocumentsVault
+                    employeeId={linkedEmployeeId}
+                    onboardingId={currentOnboardingId}
+                    docs={details.documents}
+                    categories={documentCategories}
+                    canUpload
+                    canVerify={canVerify}
+                    canDelete={canVerify}
+                    onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
+                  />
                 )}
               </div>
             ) : null}
 
+            {/* Step 5: Dedicated Encrypted Bank Account & Proof */}
             {step === 5 ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="PAN Number (Masked in directory)"><Input value={form.panNumber} onChange={(e) => setForm({ ...form, panNumber: e.target.value.toUpperCase() })} placeholder="ABCDE1234F" /></FormField>
-                <FormField label="Masked Aadhaar Last 4 Only (Never store full number)">
-                  <Input maxLength={4} value={form.aadhaarLast4} onChange={(e) => setForm({ ...form, aadhaarLast4: e.target.value.replace(/\D/g, "") })} placeholder="1234" />
-                </FormField>
-              </div>
+              !currentOnboardingId ? (
+                <p className="text-sm text-muted-foreground">Save the draft first to attach encrypted bank account details and upload a cancelled cheque or bank proof.</p>
+              ) : (
+                <EmployeeBankAccountsPanel
+                  employeeId={linkedEmployeeId}
+                  onboardingId={currentOnboardingId}
+                  initialAccounts={details.bankAccounts}
+                  canManage
+                  canVerify={canVerify}
+                  canReadFull={canVerify}
+                  defaultHolderName={form.fullName}
+                  onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
+                />
+              )
             ) : null}
 
+            {/* Step 6: Salary & Compensation */}
             {step === 6 ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="Account Holder Name"><Input value={form.accountHolderName} onChange={(e) => setForm({ ...form, accountHolderName: e.target.value })} /></FormField>
-                <FormField label="Bank Name"><Input value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} /></FormField>
-                <FormField label="Account Number (Only last 4 retained in masked summary)">
-                  <Input value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} />
-                </FormField>
-                <FormField label="IFSC Code"><Input value={form.ifscCode} onChange={(e) => setForm({ ...form, ifscCode: e.target.value.toUpperCase() })} /></FormField>
-                <FormField label="UAN (if applicable)"><Input value={form.uanNumber} onChange={(e) => setForm({ ...form, uanNumber: e.target.value })} /></FormField>
-                <FormField label="ESIC Number (if applicable)"><Input value={form.esicNumber} onChange={(e) => setForm({ ...form, esicNumber: e.target.value })} /></FormField>
-              </div>
-            ) : null}
-
-            {step === 7 ? (
               <div className="space-y-4 text-sm">
                 <p className="text-secondary-foreground">
-                  Assign an approved compensation structure and monthly CTC breakdown under Payroll before final onboarding sign-off.
+                  Assign an approved compensation structure and monthly CTC breakdown under Payroll before or right after activating the employee account.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <a
@@ -439,90 +581,42 @@ export function HrOnboardingView({
                   >
                     Open Salary & Compensation Assignment
                   </a>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => saveDraft(8)}>
-                    Continue to Skills & Certifications
-                  </Button>
                 </div>
               </div>
             ) : null}
 
-            {step === 8 ? (
-              <div className="space-y-4">
-                {!selected ? <p className="text-sm text-muted-foreground">Save draft first to record skills and certifications.</p> : (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <FormField label="Category">
-                      <SelectNative value={certForm.kind} onChange={(e) => setCertForm({ ...certForm, kind: e.target.value as never })}>
-                        <option value="skill">Skill</option>
-                        <option value="certification">Certification</option>
-                        <option value="language">Language</option>
-                        <option value="training">Training</option>
-                      </SelectNative>
-                    </FormField>
-                    <FormField label="Name"><Input value={certForm.name} onChange={(e) => setCertForm({ ...certForm, name: e.target.value })} /></FormField>
-                    <FormField label="Issuer / Board"><Input value={certForm.issuer} onChange={(e) => setCertForm({ ...certForm, issuer: e.target.value })} /></FormField>
-                    <FormField label="Proficiency / Score"><Input value={certForm.proficiency} onChange={(e) => setCertForm({ ...certForm, proficiency: e.target.value })} /></FormField>
-                    <div className="sm:col-span-2">
-                      <Button size="sm" disabled={busy} onClick={async () => {
-                        const res = await callAction(addEmployeeCertificationAction({
-                          onboardingId: String(selected.id),
-                          employeeId: (selected.employee_id as string | null) ?? null,
-                          kind: certForm.kind,
-                          name: certForm.name,
-                          issuer: certForm.issuer || null,
-                          proficiency: certForm.proficiency || null
-                        }));
-                        if (res) { toast.success("Skill/certification added."); setCertForm({ kind: "skill", name: "", issuer: "", proficiency: "" }); }
-                      }}>
-                        <Plus className="h-4 w-4" /> Add Skill / Certification
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {step === 9 ? (
-              <div className="space-y-3 text-sm">
-                <p className="text-secondary-foreground">Verify mandatory fields below before marking Ready for Activation.</p>
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {[
-                    ["Full Name", Boolean(form.fullName)],
-                    ["Contact Phone & Email", Boolean(form.phone && (form.personalEmail || form.workEmail))],
-                    ["Designation & Department", Boolean(form.designation && form.department)],
-                    ["Joining Date", Boolean(form.joiningDate)],
-                    ["Banking IFSC", Boolean(form.ifscCode && form.bankName)],
-                    ["Emergency Contact", Boolean(form.emergencyContactName)]
-                  ].map(([lbl, ok]) => (
-                    <li key={String(lbl)} className="flex items-center gap-2 rounded border border-border px-3 py-2">
-                      <CheckCircle2 className={`h-4 w-4 ${ok ? "text-[var(--success)]" : "text-muted-foreground"}`} />
-                      <span>{String(lbl)}</span>
-                    </li>
-                  ))}
-                </ul>
-                {selected && selected.status !== "completed" ? (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => saveDraft(10, "ready_for_activation")}>
-                    <Check className="h-4 w-4" /> Mark Ready for Admin Activation
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
-            {step === 10 ? (
-              !selected ? <p className="text-sm text-muted-foreground">Save draft first before activating account.</p> : selected.status === "completed" ? (
-                <div className="space-y-3">
-                  <p className="text-sm text-emerald-600 dark:text-emerald-400">Account already activated and linked to an EOS Employee profile.</p>
-                  <a
-                    href="/hr/id-cards"
-                    className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted"
-                  >
-                    Generate CR80 Employee ID Card
+            {/* Step 7: Employment Letters & Employee ID Card */}
+            {step === 7 ? (
+              <div className="space-y-4 text-sm">
+                <p className="text-secondary-foreground">
+                  Generate official Offer / Appointment / Employment Agreement letters and CR80 Digital ID cards once the employee profile is active.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a href="/hr/letters" className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
+                    Open HR Letters & Policies
+                  </a>
+                  <a href="/hr/id-cards" className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
+                    Open Employee ID Cards
                   </a>
                 </div>
+              </div>
+            ) : null}
+
+            {/* Step 8: Role & Authentication Setup (Admin Only) */}
+            {step === 8 ? (
+              !selected ? (
+                <p className="text-sm text-muted-foreground">Save the onboarding draft first before activating account login.</p>
+              ) : selected.status === "completed" ? (
+                <p className="text-sm text-emerald-600 dark:text-emerald-400">
+                  Supabase Auth login and EOS employee profile are already activated.
+                </p>
               ) : !canActivate ? (
-                <p className="text-sm text-muted-foreground">Only authorized Administrators with `employee:activate` permission can create the employee Supabase Auth login.</p>
+                <p className="text-sm text-muted-foreground">Only authorized Administrators with `employee:activate` permission may provision employee Supabase Auth accounts.</p>
               ) : (
                 <form onSubmit={handleActivate} className="grid gap-4 sm:grid-cols-2">
-                  <FormField label="Work Login Email" required><Input required type="email" value={activateForm.workEmail} onChange={(e) => setActivateForm({ ...activateForm, workEmail: e.target.value })} /></FormField>
+                  <FormField label="Work Login Email" required>
+                    <Input required type="email" value={activateForm.workEmail} onChange={(e) => setActivateForm({ ...activateForm, workEmail: e.target.value })} />
+                  </FormField>
                   <FormField label="Role" required>
                     <SelectNative value={activateForm.role} onChange={(e) => setActivateForm({ ...activateForm, role: e.target.value as AppRole })}>
                       {ALL_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
@@ -540,13 +634,64 @@ export function HrOnboardingView({
                       {managers.map((m) => <option key={m.id} value={m.id}>{m.full_name}</option>)}
                     </SelectNative>
                   </FormField>
-                  <FormField label="Confirmed Joining Date"><Input type="date" value={activateForm.joiningDate} onChange={(e) => setActivateForm({ ...activateForm, joiningDate: e.target.value })} /></FormField>
+                  <FormField label="Confirmed Joining Date">
+                    <Input type="date" value={activateForm.joiningDate} onChange={(e) => setActivateForm({ ...activateForm, joiningDate: e.target.value })} />
+                  </FormField>
                   <div className="sm:col-span-2">
-                    <Button type="submit" disabled={busy}><UserCheck className="h-4 w-4" /> {busy ? "Activating..." : "Provision Supabase Auth & Activate Employee"}</Button>
+                    <Button type="submit" disabled={busy}>
+                      <UserCheck className="h-4 w-4" /> {busy ? "Provisioning Auth & Linking..." : "Provision Supabase Auth & Activate Employee"}
+                    </Button>
                   </div>
                 </form>
               )
             ) : null}
+
+            {/* Step 9: Live Section Completion Review */}
+            {step === 9 ? (
+              <div className="space-y-4 text-sm">
+                <p className="text-secondary-foreground">Actual completion computed from saved Supabase records and R2 documents:</p>
+                {details.progress ? (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {details.progress.sections.map((sec) => (
+                      <div key={sec.key} className="flex items-start justify-between gap-2 rounded-lg border border-border p-3 text-xs">
+                        <div>
+                          <p className="font-semibold text-foreground">{sec.label}</p>
+                          <p className="mt-0.5 text-muted-foreground">{sec.details}</p>
+                        </div>
+                        <span className="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 font-medium text-foreground">
+                          <CheckCircle2 className={`h-3.5 w-3.5 ${sec.status === "Completed" || sec.status === "Ready for Activation" ? "text-[var(--success)]" : "text-amber-500"}`} />
+                          {sec.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Save the draft to compute live section completion.</p>
+                )}
+                {selected && selected.status !== "completed" ? (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveDraft(8, "ready_for_activation")}>
+                    <Check className="h-4 w-4" /> Mark Ready for Admin Activation
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Wizard Footer Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
+              <Button type="button" variant="outline" size="sm" disabled={step <= 1} onClick={() => setStep((s) => Math.max(1, s - 1))}>
+                <ChevronLeft className="h-4 w-4" /> Previous
+              </Button>
+              <div className="flex gap-2">
+                {selected?.status !== "completed" ? (
+                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void saveDraft(step)}>
+                    <Save className="h-4 w-4" /> Save Progress
+                  </Button>
+                ) : null}
+                <Button type="button" size="sm" disabled={step >= 9} onClick={() => setStep((s) => Math.min(9, s + 1))}>
+                  Next <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -576,6 +721,36 @@ export function HrOnboardingView({
           <div className="flex justify-end gap-2"><Button variant="outline" type="button" onClick={() => setDesDrawer(false)}>Cancel</Button><Button type="submit">Save Designation</Button></div>
         </form>
       </Drawer>
+
+      <ReasonDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget ? `Delete Onboarding Draft: ${String(deleteTarget.full_name)}` : ""}
+        description="Permanently deletes this unactivated onboarding draft along with its draft documents, bank records, and private R2 objects."
+        label="Deletion Reason"
+        confirmLabel="Delete Draft Permanently"
+        confirmVariant="danger"
+        busy={busy}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async (reason) => {
+          if (!deleteTarget) return;
+          const id = String(deleteTarget.id);
+          setBusy(true);
+          try {
+            await callAction(deleteOnboardingDraftAction(id, reason));
+            toast.success("Onboarding draft and linked draft files deleted.");
+            const nextList = records.filter((r) => String(r.id) !== id);
+            setRecords(nextList);
+            setDeleteTarget(null);
+            if (selected && String(selected.id) === id) {
+              await loadRecord(nextList[0] ?? null);
+            }
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Unable to delete draft.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
     </div>
   );
 }

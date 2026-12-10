@@ -5,6 +5,7 @@ import { ArrowLeft, Gauge, Pencil } from "lucide-react";
 import {
   AttendanceService,
   canPerform,
+  EmployeeBankingService,
   formatDate,
   formatInrFromPaise,
   getPermissionScope,
@@ -39,7 +40,13 @@ import { FormSkeleton, ListCardSkeleton } from "@/components/skeletons";
 import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { EmployeeProfileTabs } from "@/features/hr/employee-profile-tabs";
-import { EmployeeDocumentsPanel, EmployeeEditPanel } from "@/features/hr/employee-profile-panels";
+import {
+  EmployeeEditPanel,
+  EmployeeEducationExperiencePanel,
+  EmployeePersonalInfoPanel
+} from "@/features/hr/employee-profile-panels";
+import { EmployeeDocumentsVault } from "@/features/hr/employee-documents-vault";
+import { EmployeeBankAccountsPanel } from "@/features/hr/employee-bank-accounts-panel";
 import { EmployeePhotoUploader } from "@/features/hr/employee-photo-uploader";
 import { EmployeePermissionOverridesPanel } from "@/features/hr/employee-permission-overrides-panel";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
@@ -67,82 +74,99 @@ const loadEmployee = cache(async (param: string): Promise<RecordLoad<Record<stri
 async function EmployeeDocumentsSection({
   ctx,
   employeeId,
-  canVerifyDocs
+  canManageDocs,
+  canVerifyDocs,
+  canDeleteDocs
 }: {
   ctx: ServiceContext;
   employeeId: string;
+  canManageDocs: boolean;
   canVerifyDocs: boolean;
+  canDeleteDocs: boolean;
 }) {
-  const docs = await HRService.listEmployeeDocuments(ctx, employeeId);
-  return <EmployeeDocumentsPanel employeeId={employeeId} docs={docs} canVerifyDocs={canVerifyDocs} />;
-}
-
-async function EmployeePrivateSection({ ctx, employeeId }: { ctx: ServiceContext; employeeId: string }) {
-  const privateInfo = await HRService.getEmployeePrivate(ctx, employeeId);
-  if (!privateInfo) {
-    return <p className="text-muted-foreground">No personal information recorded yet.</p>;
-  }
-  const panRaw = typeof privateInfo.pan_number === "string" ? privateInfo.pan_number : "";
-  const maskedPan = panRaw.length >= 6 ? `${panRaw.slice(0, 2)}****${panRaw.slice(-2)}` : panRaw ? "****" : "Not recorded";
+  const [docs, categories] = await Promise.all([
+    HRService.listEmployeeDocuments(ctx, employeeId),
+    HRService.listDocumentCategories(ctx).catch(() => [])
+  ]);
   return (
-    <dl className="grid gap-2.5 sm:grid-cols-2">
-      <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-        <dt className="text-muted-foreground">Annual Salary (CTC)</dt>
-        <dd className="min-w-0 break-words text-foreground">
-          <span className="tabular-nums font-semibold">
-            {privateInfo.salary_ctc_paise ? formatInrFromPaise(Number(privateInfo.salary_ctc_paise)) : "Not recorded"}
-          </span>
-        </dd>
-      </div>
-      <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-        <dt className="text-muted-foreground">Bank Account</dt>
-        <dd className="min-w-0 break-words text-foreground">
-          {privateInfo.bank_name ? `${String(privateInfo.bank_name)} (ending ${String(privateInfo.bank_account_last4 || "—")})` : "Not recorded"}
-        </dd>
-      </div>
-      <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-        <dt className="text-muted-foreground">IFSC / PAN (Masked)</dt>
-        <dd className="min-w-0 break-words text-foreground">{String(privateInfo.ifsc_code || "—")} · {maskedPan}</dd>
-      </div>
-      <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-        <dt className="text-muted-foreground">Emergency Contact</dt>
-        <dd className="min-w-0 break-words text-foreground">
-          {privateInfo.emergency_contact_name
-            ? `${String(privateInfo.emergency_contact_name)} (${String(privateInfo.emergency_contact_phone || "no phone")})`
-            : "Not recorded"}
-        </dd>
-      </div>
-    </dl>
+    <EmployeeDocumentsVault
+      employeeId={employeeId}
+      docs={docs}
+      categories={categories}
+      canUpload={canManageDocs}
+      canVerify={canVerifyDocs}
+      canDelete={canDeleteDocs}
+    />
   );
 }
 
-async function EmployeeLifecycleSection({ ctx, employeeId }: { ctx: ServiceContext; employeeId: string }) {
+async function EmployeeBankSection({
+  ctx,
+  employeeId,
+  employeeName,
+  canManageBank,
+  canVerifyBank,
+  canReadFullBank
+}: {
+  ctx: ServiceContext;
+  employeeId: string;
+  employeeName: string;
+  canManageBank: boolean;
+  canVerifyBank: boolean;
+  canReadFullBank: boolean;
+}) {
+  const accounts = await EmployeeBankingService.listBankAccounts(ctx, {
+    employeeId,
+    includeInactive: true
+  }).catch(() => []);
+  return (
+    <EmployeeBankAccountsPanel
+      employeeId={employeeId}
+      initialAccounts={accounts as unknown as Array<Record<string, unknown>>}
+      canManage={canManageBank}
+      canVerify={canVerifyBank}
+      canReadFull={canReadFullBank}
+      defaultHolderName={employeeName}
+    />
+  );
+}
+
+async function EmployeePrivateSection({
+  ctx,
+  employee,
+  canEdit
+}: {
+  ctx: ServiceContext;
+  employee: Record<string, unknown>;
+  canEdit: boolean;
+}) {
+  const privateInfo = await HRService.getEmployeePrivate(ctx, String(employee.id));
+  return <EmployeePersonalInfoPanel employee={employee} privateInfo={privateInfo} canEdit={canEdit} />;
+}
+
+async function EmployeeLifecycleSection({
+  ctx,
+  employeeId,
+  canManage
+}: {
+  ctx: ServiceContext;
+  employeeId: string;
+  canManage: boolean;
+}) {
   const [lifecycle, assets] = await Promise.all([
     HrOnboardingService.listEmployeeLifecycleDetails(ctx, employeeId),
     HrLifecycleService.listMyAssets(ctx, employeeId).catch(() => [])
   ]);
   return (
-    <div className="space-y-4 text-xs">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <p className="mb-2 font-semibold text-foreground">Education ({lifecycle.education.length})</p>
-          {lifecycle.education.length === 0 ? <p className="text-muted-foreground">No education records.</p> : (
-            <ul className="space-y-1.5">{lifecycle.education.map((e: Record<string, unknown>) => (
-              <li key={String(e.id)} className="rounded border border-border p-2">{String(e.degree)} · {String(e.institution)} ({String(e.completion_year ?? "—")})</li>
-            ))}</ul>
-          )}
-        </div>
-        <div>
-          <p className="mb-2 font-semibold text-foreground">Previous Employment ({lifecycle.experience.length})</p>
-          {lifecycle.experience.length === 0 ? <p className="text-muted-foreground">No prior employment recorded.</p> : (
-            <ul className="space-y-1.5">{lifecycle.experience.map((ex: Record<string, unknown>) => (
-              <li key={String(ex.id)} className="rounded border border-border p-2">{String(ex.designation)} at {String(ex.organization_name)}</li>
-            ))}</ul>
-          )}
-        </div>
-      </div>
-      <div>
-        <p className="mb-2 font-semibold text-foreground">Onboarding Checklist & Assigned Assets</p>
+    <div className="space-y-6">
+      <EmployeeEducationExperiencePanel
+        employeeId={employeeId}
+        initialEducation={lifecycle.education as Array<Record<string, unknown>>}
+        initialExperience={lifecycle.experience as Array<Record<string, unknown>>}
+        canManage={canManage}
+      />
+      <div className="rounded-lg border border-border p-4 text-xs">
+        <p className="mb-1 font-semibold text-foreground">Onboarding Checklist & Assigned Assets</p>
         <p className="text-muted-foreground">
           Checklist completed: {lifecycle.checklist.filter((c: Record<string, unknown>) => Boolean(c.is_completed)).length}/{lifecycle.checklist.length} · Assigned Assets: {assets.length}
         </p>
@@ -246,7 +270,7 @@ async function EmployeeIdCardSection({
           {cards.map((c: Record<string, unknown>) => (
             <li key={String(c.id)} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
               <div>
-                <span className="font-mono font-semibold">{String(c.card_serial_no || "CR80")}</span>
+                <span className="font-mono font-semibold">{String(c.card_number || "CR80")}</span>
                 <span className="ml-2 text-muted-foreground">Issued {formatDate(c.issued_at as string | null)}</span>
               </div>
               <StatusBadge value={String(c.status)} />
@@ -389,11 +413,13 @@ async function EmployeePayrollSection({
 
 async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; employee: Record<string, unknown> }) {
   const employeeId = String(employee.id);
-  const [teams, managers, departments, designations, accountActivity, permissionSummary] = await Promise.all([
+  const [teams, managers, departments, designations, workLocations, workSchedules, accountActivity, permissionSummary] = await Promise.all([
     TeamService.listTeams(ctx),
     UserService.listActiveManagers(ctx),
     HrOnboardingService.listDepartments(ctx).catch(() => []),
     HrOnboardingService.listDesignations(ctx).catch(() => []),
+    HrOnboardingService.listWorkLocations(ctx).catch(() => []),
+    HrOnboardingService.listWorkSchedules(ctx).catch(() => []),
     UserService.getEmployeeAccountActivity(ctx, employeeId),
     PermissionService.listEmployeeOverrides(ctx, employeeId)
   ]);
@@ -405,6 +431,8 @@ async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; emp
         managers={managers}
         departments={departments as Array<{ id: string; name: string }>}
         designations={designations as Array<{ id: string; name: string }>}
+        workLocations={workLocations as Array<{ id: string; name: string }>}
+        workSchedules={workSchedules as Array<{ id: string; name: string }>}
         accountActivity={accountActivity}
       />
       <EmployeePermissionOverridesPanel
@@ -442,8 +470,14 @@ export default async function EmployeeProfilePage({ params }: Params) {
   const isHr = ctx.actor.role === "hr";
   const isSelf = ctx.actor.userId === employeeId;
   const canVerifyDocs = isAdmin || isHr;
+  const canManageDocs = isAdmin || isHr || isSelf;
+  const canDeleteDocs = isAdmin || isHr;
   const canReadPrivate = canPerform(ctx.actor, "employee:read_private");
   const canReadDocs = canPerform(ctx.actor, "hr_document:read") && (isAdmin || isHr || isSelf);
+  const canReadBank = EmployeeBankingService.canActorReadEmployeeBank(ctx, employeeId);
+  const canManageBank = canPerform(ctx.actor, "bank:manage") && (isAdmin || isHr);
+  const canVerifyBank = canPerform(ctx.actor, "bank:verify") && (isAdmin || isHr);
+  const canReadFullBank = canPerform(ctx.actor, "bank:read_full") && (isAdmin || isHr);
   const canReadAttendance = isSelf || canPerform(ctx.actor, "attendance:read_team");
   const canReadIdCard = isSelf || isAdmin || isHr;
   const canReadLetters = isSelf || (canPerform(ctx.actor, "hr_letter:read") && (isAdmin || isHr));
@@ -532,6 +566,7 @@ export default async function EmployeeProfilePage({ params }: Params) {
         employee={employee}
         canReadPrivate={canReadPrivate}
         canReadDocs={canReadDocs}
+        canReadBank={canReadBank}
         canReadAttendance={canReadAttendance}
         canReadIdCard={canReadIdCard}
         canReadLetters={canReadLetters}
@@ -552,7 +587,27 @@ export default async function EmployeeProfilePage({ params }: Params) {
         documentsSlot={
           canReadDocs ? (
             <Suspense fallback={<ListCardSkeleton rows={3} />}>
-              <EmployeeDocumentsSection ctx={ctx} employeeId={employeeId} canVerifyDocs={canVerifyDocs} />
+              <EmployeeDocumentsSection
+                ctx={ctx}
+                employeeId={employeeId}
+                canManageDocs={canManageDocs}
+                canVerifyDocs={canVerifyDocs}
+                canDeleteDocs={canDeleteDocs}
+              />
+            </Suspense>
+          ) : null
+        }
+        bankSlot={
+          canReadBank ? (
+            <Suspense fallback={<FormSkeleton fields={4} />}>
+              <EmployeeBankSection
+                ctx={ctx}
+                employeeId={employeeId}
+                employeeName={fullName}
+                canManageBank={canManageBank}
+                canVerifyBank={canVerifyBank}
+                canReadFullBank={canReadFullBank}
+              />
             </Suspense>
           ) : null
         }
@@ -593,14 +648,14 @@ export default async function EmployeeProfilePage({ params }: Params) {
         privateInfoSlot={
           canReadPrivate ? (
             <Suspense fallback={<FormSkeleton fields={4} />}>
-              <EmployeePrivateSection ctx={ctx} employeeId={employeeId} />
+              <EmployeePrivateSection ctx={ctx} employee={employee} canEdit={isAdmin || isHr} />
             </Suspense>
           ) : null
         }
         lifecycleSlot={
           canReadPrivate || isSelf ? (
             <Suspense fallback={<ListCardSkeleton rows={3} />}>
-              <EmployeeLifecycleSection ctx={ctx} employeeId={employeeId} />
+              <EmployeeLifecycleSection ctx={ctx} employeeId={employeeId} canManage={isAdmin || isHr || isSelf} />
             </Suspense>
           ) : null
         }

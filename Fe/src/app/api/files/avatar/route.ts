@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const fileId = req.nextUrl.searchParams.get("fileId") || "";
-    const result = await FileService.requestDownloadUrl(ctx, fileId);
+    const result = await FileService.requestAvatarUrl(ctx, fileId);
     if (!result.downloadUrl) {
       return NextResponse.json(
         { error: { code: "NOT_FOUND", message: "Employee photo object is not available." } },

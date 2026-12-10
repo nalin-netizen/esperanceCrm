@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { getServerEnv, SIGNED_URL_TTL_SECONDS } from "@ba/config";
 import type { StorageBucketScope } from "@ba/types";
@@ -11,7 +11,8 @@ const ALLOWED_MIME_TYPES = new Set([
   "application/vnd.ms-excel",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "image/png",
-  "image/jpeg"
+  "image/jpeg",
+  "image/webp"
 ]);
 
 const EXTENSION_MIME_ALLOWLIST: Record<string, Set<string>> = {
@@ -21,7 +22,8 @@ const EXTENSION_MIME_ALLOWLIST: Record<string, Set<string>> = {
   ".xlsx": new Set(["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]),
   ".png": new Set(["image/png"]),
   ".jpg": new Set(["image/jpeg"]),
-  ".jpeg": new Set(["image/jpeg"])
+  ".jpeg": new Set(["image/jpeg"]),
+  ".webp": new Set(["image/webp"])
 };
 
 const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -103,6 +105,14 @@ export function validateUploadMagicBytes(buffer: Buffer, filename: string): void
     if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
       throw new AppError("INVALID_FILE_CONTENT", "Invalid JPEG signature.", 400);
     }
+  } else if (lower.endsWith(".webp")) {
+    if (
+      buffer.length < 12 ||
+      buffer.subarray(0, 4).toString("ascii") !== "RIFF" ||
+      buffer.subarray(8, 12).toString("ascii") !== "WEBP"
+    ) {
+      throw new AppError("INVALID_FILE_CONTENT", "Invalid WEBP signature.", 400);
+    }
   } else if (lower.endsWith(".xlsx")) {
     if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
       throw new AppError("INVALID_FILE_CONTENT", "Corrupted or spoofed XLSX file.", 400);
@@ -123,11 +133,39 @@ export function generateServerObjectKey(input: {
   entityType: string;
   actorId: string;
   filename: string;
+  entityId?: string | null;
+  subCategory?: string | null;
 }): string {
+  const extMatch = /\.([a-z0-9]+)$/i.exec(input.filename);
+  const ext = extMatch ? `.${extMatch[1]!.toLowerCase()}` : "";
+  const fileUuid = crypto.randomUUID();
+
+  if (input.entityId && (input.entityType === "employee_avatar" || input.entityType === "employee_document")) {
+    if (input.entityType === "employee_avatar") {
+      return `employees/${input.entityId}/photos/${fileUuid}${ext}`;
+    }
+    const cleanSub = (input.subCategory ?? "general")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "");
+    const folder =
+      cleanSub === "identity_proof" || cleanSub === "aadhaar" || cleanSub === "address_proof"
+        ? "identity"
+        : cleanSub === "pan"
+          ? "pan"
+          : cleanSub === "cancelled_cheque" || cleanSub === "bank_proof" || cleanSub === "tax_declaration"
+            ? "banking"
+            : cleanSub === "degree_certificate" || cleanSub === "education_certificate"
+              ? "education"
+              : cleanSub === "experience_letter" || cleanSub === "relieving_letter" || cleanSub === "resume"
+                ? "experience"
+                : "other";
+    return `employees/${input.entityId}/documents/${folder}/${fileUuid}${ext}`;
+  }
+
   const safeName = input.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const suffix = crypto.randomUUID();
   const datePrefix = new Date().toISOString().slice(0, 10);
-  return `${input.scope}/${input.entityType}/${datePrefix}/${input.actorId}/${suffix}-${safeName}`;
+  return `${input.scope}/${input.entityType}/${datePrefix}/${input.actorId}/${fileUuid}-${safeName}`;
 }
 
 export async function createPresignedUploadUrl(input: {
@@ -152,18 +190,58 @@ export async function createPresignedDownloadUrl(input: {
   scope: StorageBucketScope;
   objectKey: string;
   downloadFilename?: string;
+  inline?: boolean;
 }): Promise<{ downloadUrl: string; expiresInSeconds: number }> {
   const client = getR2Client();
   const bucket = resolveBucketName(input.scope);
+  const safeFilename = input.downloadFilename ? input.downloadFilename.replace(/"/g, "") : undefined;
+  const disposition = input.inline
+    ? safeFilename
+      ? `inline; filename="${safeFilename}"`
+      : "inline"
+    : safeFilename
+      ? `attachment; filename="${safeFilename}"`
+      : undefined;
   const command = new GetObjectCommand({
     Bucket: bucket,
     Key: input.objectKey,
-    ResponseContentDisposition: input.downloadFilename
-      ? `attachment; filename="${input.downloadFilename.replace(/"/g, "")}"`
-      : undefined
+    ResponseContentDisposition: disposition
   });
   const downloadUrl = await getSignedUrl(client, command, { expiresIn: SIGNED_URL_TTL_SECONDS });
   return { downloadUrl, expiresInSeconds: SIGNED_URL_TTL_SECONDS };
+}
+
+export async function deleteR2Object(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+}): Promise<{ deleted: boolean }> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: input.objectKey }));
+  return { deleted: true };
+}
+
+export async function listR2Objects(input: {
+  scope: StorageBucketScope;
+  prefix?: string;
+  maxKeys?: number;
+}): Promise<Array<{ key: string; size: number; lastModified?: string }>> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  const res = await client.send(
+    new ListObjectsV2Command({
+      Bucket: bucket,
+      Prefix: input.prefix,
+      MaxKeys: input.maxKeys ?? 500
+    })
+  );
+  return (res.Contents ?? [])
+    .filter((o): o is { Key: string; Size?: number; LastModified?: Date } => Boolean(o.Key))
+    .map((o) => ({
+      key: o.Key,
+      size: Number(o.Size ?? 0),
+      lastModified: o.LastModified?.toISOString()
+    }));
 }
 
 export async function verifyUploadedObjectExists(input: {

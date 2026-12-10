@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import {
   CompanySettingsService,
+  EmployeeBankingService,
   FileService,
   HrLettersAndPoliciesService,
   HrLifecycleService,
@@ -12,6 +13,7 @@ import {
   LeavePolicyService,
   LeaveService,
   PayrollService,
+  UserService,
   type AppRole,
   type HrDocumentType
 } from "@esperance/ba";
@@ -63,6 +65,8 @@ export async function saveOnboardingDraftAction(payload: {
   department?: string | null;
   designation?: string | null;
   employmentType?: string;
+  workLocationBase?: string | null;
+  workScheduleId?: string | null;
   joiningDate?: string | null;
   status?:
     | "draft"
@@ -177,13 +181,18 @@ export async function reviewProfileUpdateRequestAction(requestId: string, decisi
 // ------------------------------------------------------------------ HR Documents Register
 export async function verifyAndRegisterHrDocumentAction(payload: {
   fileId: string;
-  employeeId: string;
+  employeeId?: string | null;
+  onboardingId?: string | null;
   documentType: HrDocumentType;
+  categoryCode?: string | null;
   title: string;
   r2FileKey: string;
   fileName: string;
   fileSizeBytes: number;
+  mimeType?: string | null;
+  issueDate?: string | null;
   expiryDate?: string | null;
+  notes?: string | null;
   replaceDocumentId?: string | null;
 }) {
   return runAction(async () => {
@@ -194,19 +203,162 @@ export async function verifyAndRegisterHrDocumentAction(payload: {
           r2FileKey: payload.r2FileKey,
           fileName: payload.fileName,
           fileSizeBytes: payload.fileSizeBytes,
+          mimeType: payload.mimeType ?? undefined,
           fileId: payload.fileId,
-          expiryDate: payload.expiryDate ?? null
+          expiryDate: payload.expiryDate ?? null,
+          notes: payload.notes ?? null
         })
       : await HRService.registerEmployeeDocument(ctx, {
-          employeeId: payload.employeeId,
+          employeeId: payload.employeeId ?? null,
+          onboardingId: payload.onboardingId ?? null,
           documentType: payload.documentType,
+          categoryCode: payload.categoryCode ?? null,
           title: payload.title,
           r2FileKey: payload.r2FileKey,
           fileName: payload.fileName,
           fileSizeBytes: payload.fileSizeBytes,
+          mimeType: payload.mimeType ?? null,
           fileId: payload.fileId,
-          expiryDate: payload.expiryDate ?? null
+          issueDate: payload.issueDate ?? null,
+          expiryDate: payload.expiryDate ?? null,
+          notes: payload.notes ?? null
         });
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function deleteHrDocumentAction(documentId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HRService.deleteEmployeeDocument(ctx, documentId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function getOnboardingDetailsAction(onboardingId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return HrOnboardingService.getOnboardingDetails(ctx, onboardingId);
+  });
+}
+
+export async function deleteOnboardingDraftAction(onboardingId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.deleteOnboardingDraft(ctx, onboardingId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function updateEmployeeEducationAction(
+  educationId: string,
+  payload: Parameters<typeof HrOnboardingService.updateEducation>[2]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.updateEducation(ctx, educationId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function deleteEmployeeEducationAction(educationId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.deleteEducation(ctx, educationId);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function updateEmployeeExperienceAction(
+  experienceId: string,
+  payload: Parameters<typeof HrOnboardingService.updateExperience>[2]
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.updateExperience(ctx, experienceId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function deleteEmployeeExperienceAction(experienceId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.deleteExperience(ctx, experienceId);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function upsertEmployeePersonalInfoAction(employeeId: string, payload: Record<string, unknown>) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HRService.upsertEmployeePrivate(ctx, employeeId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function removeEmployeeAvatarAction(employeeId: string, reason?: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.removeEmployeeAvatar(ctx, employeeId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function listEmployeeBankAccountsAction(input: {
+  employeeId?: string | null;
+  onboardingId?: string | null;
+  includeInactive?: boolean;
+  unmask?: boolean;
+}) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return EmployeeBankingService.listBankAccounts(ctx, input);
+  });
+}
+
+export async function upsertEmployeeBankAccountAction(payload: Record<string, unknown>) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await EmployeeBankingService.upsertBankAccount(ctx, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function verifyEmployeeBankAccountAction(
+  bankAccountId: string,
+  payload: { status: "verified" | "rejected"; reason?: string }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await EmployeeBankingService.verifyBankAccount(ctx, bankAccountId, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function deactivateEmployeeBankAccountAction(bankAccountId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await EmployeeBankingService.deactivateBankAccount(ctx, bankAccountId, reason);
+    revalidateHrms();
+    return res;
+  });
+}
+
+export async function deleteEmployeeBankAccountAction(bankAccountId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await EmployeeBankingService.deleteBankAccount(ctx, bankAccountId, reason);
     revalidateHrms();
     return res;
   });

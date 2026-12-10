@@ -32,6 +32,7 @@ export async function POST(req: NextRequest) {
       scope: rawScope === "hr_confidential" ? "hr_confidential" : "private",
       entityType: typeof payload.entityType === "string" && payload.entityType.trim() ? payload.entityType.trim() : "general",
       entityId: (payload.entityId as string | null | undefined) ?? null,
+      subCategory: typeof payload.subCategory === "string" ? payload.subCategory.trim() : null,
       filename: typeof payload.filename === "string" ? payload.filename : "",
       mimeType: typeof payload.mimeType === "string" ? payload.mimeType : "",
       sizeBytes: typeof payload.sizeBytes === "number" ? payload.sizeBytes : Number(payload.sizeBytes ?? 0)

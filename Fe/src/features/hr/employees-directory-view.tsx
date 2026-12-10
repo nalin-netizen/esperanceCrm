@@ -265,7 +265,12 @@ export function EmployeesDirectoryView({
           { key: "view", kind: "view", label: `View Profile: ${emp.full_name}`, href }
         ];
         if (canManageLifecycle) {
-          actions.push({ key: "edit", kind: "edit", label: `Edit Employee: ${emp.full_name}`, href: `${href}?tab=edit`, secondary: true });
+          actions.push(
+            { key: "edit", kind: "edit", label: `Edit Employee: ${emp.full_name}`, href: `${href}?tab=edit`, secondary: true },
+            { key: "docs", kind: "view", label: "Manage Documents", href: `${href}?tab=documents`, secondary: true },
+            { key: "bank", kind: "view", label: "Manage Banking Details", href: `${href}?tab=bank`, secondary: true },
+            { key: "idcard", kind: "view", label: "Manage ID Card", href: `${href}?tab=id-card`, secondary: true }
+          );
           if (emp.id !== currentActorId) {
             if (emp.archived_at) {
               actions.push({

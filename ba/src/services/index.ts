@@ -28,6 +28,7 @@ export * from "./payroll.service";
 export * from "./hr-letters-policies.service";
 export * from "./hr-id-cards.service";
 export * from "./hr-lifecycle.service";
+export * from "./employee-banking.service";
 export * from "./presence.service";
 export * from "./performance.service";
 export { aggregateDealsByStage } from "./aggregates";

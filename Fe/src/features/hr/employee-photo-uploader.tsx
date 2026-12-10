@@ -1,11 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { Upload, ZoomIn, ZoomOut } from "lucide-react";
+import { Trash2, Upload, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/primitives";
+import { callAction } from "@/lib/action-result";
 import { uploadPrivateHrFile } from "@/features/hr/hr-file-helpers";
-import { updateEmployeeCardProfileAction } from "@/features/hr/hrms-actions";
+import { removeEmployeeAvatarAction, updateEmployeeCardProfileAction } from "@/features/hr/hrms-actions";
 
 export function EmployeePhotoUploader(props: {
   employeeId: string;
@@ -129,6 +130,30 @@ export function EmployeePhotoUploader(props: {
             <Button type="button" size="sm" onClick={handleSave} disabled={saving}>
               {saving ? "Saving..." : "Save Photo / Group"}
             </Button>
+
+            {props.currentAvatarFileId ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={saving}
+                onClick={async () => {
+                  setSaving(true);
+                  try {
+                    await callAction(removeEmployeeAvatarAction(props.employeeId, "Photograph removed from profile"));
+                    toast.success("Employee photograph removed from profile and R2 storage.");
+                    setSrcUrl(null);
+                    props.onUpdated?.(null);
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Unable to remove photograph.");
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" /> Remove Photo
+              </Button>
+            ) : null}
           </div>
 
           {srcUrl ? (

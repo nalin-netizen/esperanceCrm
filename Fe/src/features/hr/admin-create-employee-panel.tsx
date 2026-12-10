@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { Copy, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/primitives";
+import { ButtonLink } from "@/components/ui/button-link";
 
 const AdminCreateEmployeeDrawer = dynamic(
   () => import("./admin-create-employee-drawer").then((m) => m.AdminCreateEmployeeDrawer),
@@ -50,9 +51,14 @@ export function AdminCreateEmployeePanel({
             Only administrators can create accounts, assign roles, reset passwords, and manage access.
           </p>
         </div>
-        <Button size="sm" onClick={() => setDrawerOpen(true)}>
-          <UserPlus className="h-3.5 w-3.5" /> Create Employee Account
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <ButtonLink href="/hr/onboarding" variant="outline" size="sm">
+            Full Onboarding Wizard
+          </ButtonLink>
+          <Button size="sm" onClick={() => setDrawerOpen(true)}>
+            <UserPlus className="h-3.5 w-3.5" /> Create Employee Account
+          </Button>
+        </div>
       </div>
 
       {createdCredentials ? (

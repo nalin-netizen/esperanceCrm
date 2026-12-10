@@ -1,6 +1,7 @@
 import { assertActiveActor, canPerform, requirePermission } from "@ba/authorization";
+import { createServiceRoleSupabaseClient, isSupabaseConfigured } from "@ba/integrations";
 import type { CandidateStage, HrDocumentType, PaginatedResult } from "@ba/types";
-import { AppError, normalizePhone, sanitizePostgrestSearch } from "@ba/utils";
+import { AppError, decryptSensitiveValue, encryptSensitiveValue, maskPanNumber, normalizeEmail, normalizePhone, sanitizePostgrestSearch } from "@ba/utils";
 import {
   archiveReasonSchema,
   candidateStageSchema,
@@ -16,7 +17,8 @@ import {
 } from "@ba/validation";
 import { AuditService } from "./audit.service";
 import { aggregateHrDashboardSummary } from "./aggregates";
-import { assertValidIsoTimestamp, assertValidUuid, LIST_LIMIT, type ServiceContext, unwrapSupabaseError } from "./base";
+import { assertValidOptionalUuid, assertValidIsoTimestamp, assertValidUuid, LIST_LIMIT, type ServiceContext, unwrapSupabaseError } from "./base";
+import { FileService } from "./file.service";
 import { NotificationService } from "./notification.service";
 import { routes } from "../config/terminology";
 
@@ -391,19 +393,27 @@ export class HRService {
     return [...rows].reverse();
   }
 
-  static async listEmployeeDocuments(ctx: ServiceContext, employeeId?: string) {
+  static async listEmployeeDocuments(ctx: ServiceContext, employeeId?: string, onboardingId?: string) {
     const scope = requirePermission(ctx.actor, "hr_document:read");
     if (scope !== "own" && employeeId) {
       assertValidUuid(employeeId, "employee");
+    }
+    if (onboardingId) {
+      assertValidUuid(onboardingId, "onboarding");
+      if (scope === "own") {
+        throw new AppError("FORBIDDEN", "Not authorized to inspect onboarding documents.", 403);
+      }
     }
     const targetId = scope === "own" ? ctx.actor.userId : employeeId;
     let query = ctx.db
       .from("employee_documents")
       .select("*")
       .is("archived_at", null)
+      .order("is_current_version", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(LIST_LIMIT);
     if (targetId) query = query.eq("employee_id", targetId);
+    else if (onboardingId) query = query.eq("onboarding_id", onboardingId);
     const res = await query;
     return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load employee documents");
   }
@@ -411,7 +421,8 @@ export class HRService {
   static async registerEmployeeDocument(
     ctx: ServiceContext,
     input: {
-      employeeId: string;
+      employeeId?: string | null;
+      onboardingId?: string | null;
       documentType: HrDocumentType;
       categoryCode?: string | null;
       title: string;
@@ -426,7 +437,11 @@ export class HRService {
     }
   ) {
     const scope = requirePermission(ctx.actor, "hr_document:manage");
-    assertValidUuid(input.employeeId, "employee");
+    assertValidOptionalUuid(input.employeeId, "employee");
+    assertValidOptionalUuid(input.onboardingId, "onboarding");
+    if (!input.employeeId && !input.onboardingId) {
+      throw new AppError("VALIDATION_ERROR", "Employee or onboarding identifier is required.", 400);
+    }
     if (scope === "own" && input.employeeId !== ctx.actor.userId) {
       throw new AppError("FORBIDDEN", "You can only upload documents to your own HR profile.", 403);
     }
@@ -449,10 +464,25 @@ export class HRService {
       throw new AppError("VALIDATION_ERROR", "Please enter a valid expiry date (YYYY-MM-DD).", 400);
     }
 
-    const res = await ctx.db
+    const cat = (input.categoryCode ?? input.documentType).toLowerCase();
+    const isConfidential = [
+      "aadhaar",
+      "identity_proof",
+      "pan",
+      "address_proof",
+      "cancelled_cheque",
+      "bank_proof",
+      "tax_declaration",
+      "employment_contract",
+      "salary_annexure"
+    ].includes(cat);
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const res = await dbClient
       .from("employee_documents")
       .insert({
-        employee_id: input.employeeId,
+        employee_id: input.employeeId ?? null,
+        onboarding_id: input.onboardingId ?? null,
         document_type: input.documentType,
         category_code: input.categoryCode ?? null,
         title: input.title.trim(),
@@ -463,6 +493,9 @@ export class HRService {
         file_id: input.fileId ?? null,
         issue_date: input.issueDate ?? null,
         verification_status: "pending",
+        is_confidential: isConfidential,
+        is_current_version: true,
+        version_number: 1,
         expiry_date: input.expiryDate ?? null,
         notes: input.notes?.trim() || null,
         created_by: ctx.actor.userId
@@ -475,10 +508,77 @@ export class HRService {
       action: "hr_document.uploaded",
       entityType: "employee_document",
       entityId: doc.id,
-      afterData: { employee_id: input.employeeId, document_type: input.documentType }
+      afterData: {
+        employee_id: input.employeeId ?? null,
+        onboarding_id: input.onboardingId ?? null,
+        document_type: input.documentType,
+        category_code: input.categoryCode ?? null
+      }
     });
 
     return doc;
+  }
+
+  /**
+   * Authorized deletion of an HR document + its private R2 object.
+   * Blocks deleting documents linked to verified primary banking or verified statutory history unless archived/replaced.
+   */
+  static async deleteEmployeeDocument(ctx: ServiceContext, documentId: string, reason: string) {
+    const scope = requirePermission(ctx.actor, "hr_document:manage");
+    assertValidUuid(documentId, "document");
+    const parsedReason = archiveReasonSchema.safeParse({ reason });
+    if (!parsedReason.success) {
+      throw new AppError("VALIDATION_ERROR", parsedReason.error.issues[0]?.message || "Deletion reason is required.", 400);
+    }
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const beforeRes = await dbClient.from("employee_documents").select("*").eq("id", documentId).single();
+    const before = unwrapSupabaseError<Record<string, unknown>>(beforeRes, "Employee document not found");
+
+    if (scope === "own" && String(before.employee_id ?? "") !== ctx.actor.userId) {
+      throw new AppError("FORBIDDEN", "You can only delete your own unverified documents.", 403);
+    }
+    if (before.verification_status === "verified" && ctx.actor.role !== "admin" && ctx.actor.role !== "hr") {
+      throw new AppError("FORBIDDEN", "Verified compliance documents cannot be deleted directly by employees.", 403);
+    }
+
+    const bankRefRes = await dbClient
+      .from("employee_bank_accounts")
+      .select("id", { count: "exact", head: true })
+      .eq("proof_document_id", documentId)
+      .eq("is_active", true);
+    if ((bankRefRes.count ?? 0) > 0) {
+      throw new AppError(
+        "DELETE_BLOCKED_DEPENDENCY",
+        "This document is linked as active bank proof. Replace or deactivate the linked bank account before deleting.",
+        409
+      );
+    }
+
+    const delRes = await dbClient.from("employee_documents").delete().eq("id", documentId);
+    if (delRes.error) {
+      throw new AppError("DELETE_FAILED", delRes.error.message || "Unable to delete employee document.", 500);
+    }
+
+    if (typeof before.file_id === "string" && before.file_id) {
+      await FileService.deleteFile(ctx, before.file_id, parsedReason.data.reason).catch(() => undefined);
+    }
+
+    await AuditService.record(ctx, {
+      action: "hr_document.deleted",
+      entityType: "employee_document",
+      entityId: documentId,
+      reason: parsedReason.data.reason,
+      beforeData: {
+        employee_id: before.employee_id,
+        title: before.title,
+        document_type: before.document_type,
+        r2_file_key: before.r2_file_key
+      },
+      afterData: { deleted: true }
+    });
+
+    return { deletedId: documentId };
   }
 
   /**
@@ -503,7 +603,17 @@ export class HRService {
       entityId: employeeId
     });
 
-    return res.data ?? null;
+    if (!res.data) return null;
+    const row = res.data as Record<string, unknown>;
+    const panDecrypted =
+      (typeof row.pan_encrypted === "string" && row.pan_encrypted ? decryptSensitiveValue(row.pan_encrypted) : null) ||
+      (typeof row.pan_number === "string" ? row.pan_number : null);
+    return {
+      ...row,
+      pan_number: panDecrypted,
+      pan_masked: maskPanNumber(panDecrypted),
+      pan_encrypted: undefined
+    };
   }
 
   static async upsertEmployeePrivate(
@@ -518,25 +628,55 @@ export class HRService {
       throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid private HR fields.", 400);
     }
     const input = parsed.data;
-    const res = await ctx.db
+    const existingRes = await ctx.db.from("employee_private").select("*").eq("employee_id", employeeId).maybeSingle();
+    const existing = (existingRes.data ?? {}) as Record<string, unknown>;
+
+    const panClean = input.panNumber !== undefined ? (input.panNumber?.trim().toUpperCase() || null) : undefined;
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+
+    const payload: Record<string, unknown> = {
+      employee_id: employeeId,
+      created_by: existing.created_by ?? ctx.actor.userId
+    };
+    if (input.salaryCtcPaise !== undefined) payload.salary_ctc_paise = input.salaryCtcPaise ?? null;
+    if (input.dateOfBirth !== undefined) payload.date_of_birth = input.dateOfBirth?.trim() || null;
+    if (input.personalEmail !== undefined) payload.personal_email = normalizeEmail(input.personalEmail);
+    if (input.alternatePhone !== undefined) payload.alternate_phone = normalizePhone(input.alternatePhone);
+    if (input.currentAddress !== undefined) payload.current_address = input.currentAddress?.trim() || null;
+    if (input.permanentAddress !== undefined) payload.permanent_address = input.permanentAddress?.trim() || null;
+    if (input.city !== undefined) payload.city = input.city?.trim() || null;
+    if (input.state !== undefined) payload.state = input.state?.trim() || null;
+    if (input.postalCode !== undefined) payload.postal_code = input.postalCode?.trim() || null;
+    if (input.country !== undefined) payload.country = input.country?.trim() || "India";
+    if (input.bankName !== undefined) payload.bank_name = input.bankName?.trim() || null;
+    if (input.bankAccountLast4 !== undefined) payload.bank_account_last4 = input.bankAccountLast4 || null;
+    if (input.ifscCode !== undefined) payload.ifsc_code = input.ifscCode ? input.ifscCode.toUpperCase() : null;
+    if (panClean !== undefined) {
+      payload.pan_number = maskPanNumber(panClean);
+      payload.pan_encrypted = panClean ? encryptSensitiveValue(panClean) : null;
+    }
+    if (input.aadhaarLast4 !== undefined) payload.aadhaar_last4 = input.aadhaarLast4?.trim() || null;
+    if (input.emergencyContactName !== undefined) payload.emergency_contact_name = input.emergencyContactName?.trim() || null;
+    if (input.emergencyContactRelation !== undefined) payload.emergency_contact_relation = input.emergencyContactRelation?.trim() || null;
+    if (input.emergencyContactPhone !== undefined) payload.emergency_contact_phone = normalizePhone(input.emergencyContactPhone);
+    if (input.personalAddress !== undefined) payload.personal_address = input.personalAddress?.trim() || null;
+
+    const res = await dbClient
       .from("employee_private")
-      .upsert({
-        employee_id: employeeId,
-        salary_ctc_paise: input.salaryCtcPaise ?? null,
-        bank_name: input.bankName ?? null,
-        bank_account_last4: input.bankAccountLast4 || null,
-        ifsc_code: input.ifscCode ? input.ifscCode.toUpperCase() : null,
-        pan_number: input.panNumber ? input.panNumber.toUpperCase() : null,
-        emergency_contact_name: input.emergencyContactName ?? null,
-        emergency_contact_relation: input.emergencyContactRelation ?? null,
-        emergency_contact_phone: normalizePhone(input.emergencyContactPhone),
-        personal_address: input.personalAddress ?? null,
-        created_by: ctx.actor.userId
-      })
+      .upsert(payload, { onConflict: "employee_id" })
       .select("*")
       .single();
-
     const updated = unwrapSupabaseError(res, "Unable to update confidential HR record");
+
+    // Synchronize profile personal name/phone where edited cleanly
+    if (input.preferredName !== undefined || input.phone !== undefined) {
+      const profPatch: Record<string, unknown> = {};
+      if (input.preferredName !== undefined) profPatch.preferred_name = input.preferredName?.trim() || null;
+      if (input.phone !== undefined) profPatch.phone = normalizePhone(input.phone);
+      if (Object.keys(profPatch).length > 0) {
+        await dbClient.from("profiles").update(profPatch).eq("id", employeeId);
+      }
+    }
 
     await AuditService.record(ctx, {
       action: "hr_private.updated",
@@ -544,7 +684,11 @@ export class HRService {
       entityId: employeeId
     });
 
-    return updated;
+    return {
+      ...updated,
+      pan_encrypted: undefined,
+      pan_masked: maskPanNumber(panClean ?? String((updated as Record<string, unknown>).pan_number ?? ""))
+    };
   }
 
   static async updateJobOpening(ctx: ServiceContext, jobOpeningId: string, rawInput: unknown) {
@@ -892,15 +1036,17 @@ export class HRService {
       throw new AppError("FORBIDDEN", "You can only replace your own documents.", 403);
     }
 
-    await ctx.db
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    await dbClient
       .from("employee_documents")
       .update({ is_current_version: false })
       .eq("id", previousDocumentId);
 
-    const ins = await ctx.db
+    const ins = await dbClient
       .from("employee_documents")
       .insert({
         employee_id: prev.employee_id,
+        onboarding_id: prev.onboarding_id ?? null,
         document_type: prev.document_type,
         category_code: prev.category_code,
         title: prev.title,
@@ -909,6 +1055,7 @@ export class HRService {
         file_size_bytes: Math.round(input.fileSizeBytes),
         mime_type: input.mimeType ?? null,
         file_id: input.fileId ?? null,
+        is_confidential: Boolean(prev.is_confidential),
         verification_status: "pending",
         expiry_date: input.expiryDate ?? prev.expiry_date ?? null,
         version_number: Number(prev.version_number ?? 1) + 1,

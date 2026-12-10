@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, Check, Download, RefreshCw, Upload, X } from "lucide-react";
+import { Archive, Check, Download, Eye, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { formatDate, type HrDocumentType } from "@esperance/ba/shared";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
@@ -9,8 +9,8 @@ import { ReasonDialog } from "@/components/shared/reason-dialog";
 import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative } from "@/components/ui/primitives";
 import { callAction } from "@/lib/action-result";
 import { archiveEmployeeDocumentAction, verifyEmployeeDocumentAction } from "./actions";
-import { openPrivateHrFile, uploadPrivateHrFile } from "./hr-file-helpers";
-import { verifyAndRegisterHrDocumentAction } from "./hrms-actions";
+import { getPrivateHrFileUrl, openPrivateHrFile, uploadPrivateHrFile } from "./hr-file-helpers";
+import { deleteHrDocumentAction, verifyAndRegisterHrDocumentAction } from "./hrms-actions";
 
 type DocRow = Record<string, unknown>;
 
@@ -29,7 +29,8 @@ export function HrDocumentsView({
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [replaceTarget, setReplaceTarget] = React.useState<DocRow | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [reasonModal, setReasonModal] = React.useState<null | { kind: "reject" | "archive"; doc: DocRow }>(null);
+  const [reasonModal, setReasonModal] = React.useState<null | { kind: "reject" | "archive" | "delete"; doc: DocRow }>(null);
+  const [previewState, setPreviewState] = React.useState<{ title: string; url: string; mimeType: string } | null>(null);
 
   const [form, setForm] = React.useState({
     employeeId: employees[0]?.id ?? "",
@@ -48,22 +49,27 @@ export function HrDocumentsView({
     if (!targetEmp) { toast.error("Select an employee."); return; }
     setBusy(true);
     try {
-      const uploaded = await uploadPrivateHrFile(file, "employee_document", targetEmp);
+      const cat = replaceTarget ? String(replaceTarget.category_code ?? replaceTarget.document_type ?? "other") : form.documentType;
+      const uploaded = await uploadPrivateHrFile(file, "employee_document", targetEmp, cat);
       if (!uploaded) return;
       const mappedType: HrDocumentType = (
-        ["aadhaar", "pan", "offer_letter", "employment_contract", "relieving_letter"].includes(form.documentType)
-          ? form.documentType
-          : "other"
+        cat === "identity_proof" || cat === "aadhaar"
+          ? "aadhaar"
+          : ["pan", "offer_letter", "employment_contract", "relieving_letter"].includes(cat)
+            ? cat
+            : "other"
       ) as HrDocumentType;
 
       const saved = await callAction(verifyAndRegisterHrDocumentAction({
           fileId: uploaded.fileId,
           employeeId: targetEmp,
           documentType: mappedType,
+          categoryCode: cat,
           title: replaceTarget ? String(replaceTarget.title) : (form.title || file.name),
           r2FileKey: uploaded.objectKey,
           fileName: uploaded.fileName,
           fileSizeBytes: uploaded.sizeBytes,
+          mimeType: uploaded.mimeType,
           expiryDate: form.expiryDate || null,
           replaceDocumentId: replaceTarget ? String(replaceTarget.id) : null
         })
@@ -137,9 +143,30 @@ export function HrDocumentsView({
                         <td className="py-2.5 text-right">
                           <div className="inline-flex flex-wrap justify-end gap-1">
                             {doc.file_id ? (
-                              <Button size="sm" variant="ghost" onClick={() => openPrivateHrFile(String(doc.file_id))} title="Secure Download">
-                                <Download className="h-3.5 w-3.5" />
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={async () => {
+                                    const res = await getPrivateHrFileUrl(String(doc.file_id), true);
+                                    if (res?.downloadUrl) {
+                                      setPreviewState({
+                                        title: String(doc.title || doc.file_name),
+                                        url: res.downloadUrl,
+                                        mimeType: String(res.mimeType || doc.mime_type || "application/pdf")
+                                      });
+                                    } else {
+                                      void openPrivateHrFile(String(doc.file_id), true);
+                                    }
+                                  }}
+                                  title="Preview Document"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button size="sm" variant="ghost" onClick={() => openPrivateHrFile(String(doc.file_id))} title="Secure Download">
+                                  <Download className="h-3.5 w-3.5" />
+                                </Button>
+                              </>
                             ) : null}
                             <Button size="sm" variant="ghost" onClick={() => { setReplaceTarget(doc); setUploadOpen(true); }} title="Upload New Version">
                               <RefreshCw className="h-3.5 w-3.5" />
@@ -158,9 +185,14 @@ export function HrDocumentsView({
                               </Button>
                             ) : null}
                             {canVerify ? (
-                              <Button size="sm" variant="ghost" onClick={() => setReasonModal({ kind: "archive", doc })}>
-                                <Archive className="h-3.5 w-3.5" />
-                              </Button>
+                              <>
+                                <Button size="sm" variant="ghost" onClick={() => setReasonModal({ kind: "archive", doc })} title="Archive Document">
+                                  <Archive className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button size="sm" variant="ghost" onClick={() => setReasonModal({ kind: "delete", doc })} title="Delete Document">
+                                  <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                                </Button>
+                              </>
                             ) : null}
                           </div>
                         </td>
@@ -218,21 +250,51 @@ export function HrDocumentsView({
         </form>
       </Drawer>
 
+      <Drawer
+        open={Boolean(previewState)}
+        onClose={() => setPreviewState(null)}
+        title={previewState ? `Preview: ${previewState.title}` : "Document Preview"}
+        description="Authenticated short-lived Cloudflare R2 preview."
+      >
+        {previewState ? (
+          previewState.mimeType.startsWith("image/") ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={previewState.url} alt={previewState.title} className="max-h-[70vh] w-full rounded border border-border object-contain" />
+          ) : (
+            <iframe src={previewState.url} title={previewState.title} className="h-[70vh] w-full rounded border border-border bg-white" />
+          )
+        ) : null}
+      </Drawer>
+
       <ReasonDialog
         open={Boolean(reasonModal)}
-        title={reasonModal?.kind === "reject" ? "Reject Document" : "Archive Document"}
+        title={reasonModal?.kind === "reject" ? "Reject Document" : reasonModal?.kind === "delete" ? "Delete Document Permanently" : "Archive Document"}
         description="Reason is recorded in the confidential HR audit trail."
         label="Reason"
-        confirmLabel={reasonModal?.kind === "reject" ? "Reject" : "Archive"}
+        confirmLabel={reasonModal?.kind === "reject" ? "Reject" : reasonModal?.kind === "delete" ? "Delete Permanently" : "Archive"}
         confirmVariant="danger"
         busy={busy}
         onClose={() => setReasonModal(null)}
         onConfirm={async (reason) => {
           if (!reasonModal) return;
-          const res = reasonModal.kind === "reject"
-            ? await callAction(verifyEmployeeDocumentAction(String(reasonModal.doc.id), String(reasonModal.doc.employee_id), { status: "rejected", reason }))
-            : await callAction(archiveEmployeeDocumentAction(String(reasonModal.doc.id), String(reasonModal.doc.employee_id), reason));
-          if (res) { toast.success("Document updated."); setReasonModal(null); }
+          setBusy(true);
+          try {
+            if (reasonModal.kind === "reject") {
+              await callAction(verifyEmployeeDocumentAction(String(reasonModal.doc.id), String(reasonModal.doc.employee_id), { status: "rejected", reason }));
+              toast.success("Document marked rejected.");
+            } else if (reasonModal.kind === "delete") {
+              await callAction(deleteHrDocumentAction(String(reasonModal.doc.id), reason));
+              toast.success("Document deleted from Supabase & R2.");
+            } else {
+              await callAction(archiveEmployeeDocumentAction(String(reasonModal.doc.id), String(reasonModal.doc.employee_id), reason));
+              toast.success("Document archived.");
+            }
+            setReasonModal(null);
+          } catch (err) {
+            toast.error(err instanceof Error ? err.message : "Unable to update document.");
+          } finally {
+            setBusy(false);
+          }
         }}
       />
     </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, AlertTriangle, Check, Copy, KeyRound, LogOut, Mail, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
+import { Archive, AlertTriangle, Check, Copy, Eye, KeyRound, LogOut, Mail, Pencil, Plus, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   adminChangeEmailSchema,
@@ -17,7 +17,7 @@ import {
 } from "@esperance/ba/shared";
 import { StatusBadge } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
-import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative } from "@/components/ui/primitives";
+import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
 import { callAction } from "@/lib/action-result";
 import {
   adminChangeEmailAction,
@@ -34,6 +34,16 @@ import {
   updateRoleAction,
   verifyEmployeeDocumentAction
 } from "./actions";
+import { openPrivateHrFile, uploadPrivateHrFile } from "./hr-file-helpers";
+import {
+  addEmployeeEducationAction,
+  addEmployeeExperienceAction,
+  deleteEmployeeEducationAction,
+  deleteEmployeeExperienceAction,
+  updateEmployeeEducationAction,
+  updateEmployeeExperienceAction,
+  upsertEmployeePersonalInfoAction
+} from "./hrms-actions";
 
 export function EmployeeDocumentsPanel({
   employeeId,
@@ -157,12 +167,549 @@ export function EmployeeDocumentsPanel({
   );
 }
 
+export function EmployeePersonalInfoPanel({
+  employee,
+  privateInfo,
+  canEdit
+}: {
+  employee: Record<string, unknown>;
+  privateInfo: Record<string, unknown> | null;
+  canEdit: boolean;
+}) {
+  const employeeId = String(employee.id);
+  const [editing, setEditing] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [form, setForm] = React.useState({
+    preferredName: String(employee.preferred_name ?? ""),
+    phone: String(employee.phone ?? ""),
+    personalEmail: String(privateInfo?.personal_email ?? ""),
+    alternatePhone: String(privateInfo?.alternate_phone ?? ""),
+    dateOfBirth: String(privateInfo?.date_of_birth ?? ""),
+    currentAddress: String(privateInfo?.current_address ?? privateInfo?.personal_address ?? ""),
+    permanentAddress: String(privateInfo?.permanent_address ?? ""),
+    city: String(privateInfo?.city ?? ""),
+    state: String(privateInfo?.state ?? ""),
+    postalCode: String(privateInfo?.postal_code ?? ""),
+    country: String(privateInfo?.country ?? "India"),
+    emergencyContactName: String(privateInfo?.emergency_contact_name ?? ""),
+    emergencyContactRelation: String(privateInfo?.emergency_contact_relation ?? ""),
+    emergencyContactPhone: String(privateInfo?.emergency_contact_phone ?? ""),
+    panNumber: "",
+    aadhaarLast4: String(privateInfo?.aadhaar_last4 ?? "")
+  });
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      await callAction(
+        upsertEmployeePersonalInfoAction(employeeId, {
+          preferredName: form.preferredName || null,
+          phone: form.phone || null,
+          personalEmail: form.personalEmail || null,
+          alternatePhone: form.alternatePhone || null,
+          dateOfBirth: form.dateOfBirth || null,
+          currentAddress: form.currentAddress || null,
+          permanentAddress: form.permanentAddress || null,
+          city: form.city || null,
+          state: form.state || null,
+          postalCode: form.postalCode || null,
+          country: form.country || "India",
+          emergencyContactName: form.emergencyContactName || null,
+          emergencyContactRelation: form.emergencyContactRelation || null,
+          emergencyContactPhone: form.emergencyContactPhone || null,
+          ...(form.panNumber.trim() ? { panNumber: form.panNumber.trim().toUpperCase() } : {}),
+          aadhaarLast4: form.aadhaarLast4 || null
+        })
+      );
+      toast.success("Personal & confidential details updated in Supabase.");
+      setEditing(false);
+      setForm((prev) => ({ ...prev, panNumber: "" }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save personal details.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing && canEdit) {
+    return (
+      <form onSubmit={handleSave} className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <FormField label="Preferred Name">
+            <Input value={form.preferredName} onChange={(e) => setForm({ ...form, preferredName: e.target.value })} />
+          </FormField>
+          <FormField label="Date of Birth">
+            <Input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} />
+          </FormField>
+          <FormField label="Personal Email">
+            <Input type="email" value={form.personalEmail} onChange={(e) => setForm({ ...form, personalEmail: e.target.value })} />
+          </FormField>
+          <FormField label="Mobile Number">
+            <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+9198XXXXXXXX" />
+          </FormField>
+          <FormField label="Alternate Phone">
+            <Input value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} />
+          </FormField>
+          <FormField label="PAN Number (Leave blank to keep existing)">
+            <Input
+              maxLength={10}
+              placeholder={String(privateInfo?.pan_masked || "ABCDE1234F")}
+              value={form.panNumber}
+              onChange={(e) => setForm({ ...form, panNumber: e.target.value.toUpperCase() })}
+            />
+          </FormField>
+          <FormField label="Masked Aadhaar Last 4 Only">
+            <Input maxLength={4} value={form.aadhaarLast4} onChange={(e) => setForm({ ...form, aadhaarLast4: e.target.value.replace(/\D/g, "") })} />
+          </FormField>
+          <FormField label="City">
+            <Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
+          </FormField>
+          <FormField label="State">
+            <Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
+          </FormField>
+          <FormField label="PIN Code">
+            <Input value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} />
+          </FormField>
+          <FormField label="Country">
+            <Input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} />
+          </FormField>
+          <FormField label="Emergency Contact Name">
+            <Input value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} />
+          </FormField>
+          <FormField label="Emergency Relationship">
+            <Input value={form.emergencyContactRelation} onChange={(e) => setForm({ ...form, emergencyContactRelation: e.target.value })} />
+          </FormField>
+          <FormField label="Emergency Phone">
+            <Input value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} />
+          </FormField>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField label="Current Address">
+            <Textarea rows={2} value={form.currentAddress} onChange={(e) => setForm({ ...form, currentAddress: e.target.value })} />
+          </FormField>
+          <FormField label="Permanent Address">
+            <Textarea rows={2} value={form.permanentAddress} onChange={(e) => setForm({ ...form, permanentAddress: e.target.value })} />
+          </FormField>
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+          <Button type="submit" size="sm" disabled={saving}>{saving ? "Saving..." : "Save Personal Info"}</Button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">Restricted personal, KYC, address, and emergency contact details.</p>
+        {canEdit ? (
+          <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+            <Pencil className="h-3.5 w-3.5" /> Edit Personal Info
+          </Button>
+        ) : null}
+      </div>
+      <dl className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+        <div><dt className="text-muted-foreground">Preferred Name</dt><dd className="font-medium text-foreground">{String(employee.preferred_name || "—")}</dd></div>
+        <div><dt className="text-muted-foreground">Date of Birth</dt><dd className="font-medium text-foreground">{privateInfo?.date_of_birth ? formatDate(String(privateInfo.date_of_birth)) : "—"}</dd></div>
+        <div><dt className="text-muted-foreground">Personal Email</dt><dd className="font-medium text-foreground">{String(privateInfo?.personal_email || "—")}</dd></div>
+        <div><dt className="text-muted-foreground">Mobile / Alternate</dt><dd className="font-medium text-foreground">{String(employee.phone || "—")}{privateInfo?.alternate_phone ? ` · ${String(privateInfo.alternate_phone)}` : ""}</dd></div>
+        <div><dt className="text-muted-foreground">PAN (Masked)</dt><dd className="font-mono font-medium text-foreground">{String(privateInfo?.pan_masked || "Not recorded")}</dd></div>
+        <div><dt className="text-muted-foreground">Aadhaar (Last 4)</dt><dd className="font-mono font-medium text-foreground">{privateInfo?.aadhaar_last4 ? `•••• •••• ${String(privateInfo.aadhaar_last4)}` : "Not recorded"}</dd></div>
+        <div><dt className="text-muted-foreground">City / State / PIN</dt><dd className="font-medium text-foreground">{[privateInfo?.city, privateInfo?.state, privateInfo?.postal_code, privateInfo?.country].filter(Boolean).join(", ") || "—"}</dd></div>
+        <div className="sm:col-span-2"><dt className="text-muted-foreground">Current Address</dt><dd className="font-medium text-foreground">{String(privateInfo?.current_address || privateInfo?.personal_address || "—")}</dd></div>
+        <div className="sm:col-span-2"><dt className="text-muted-foreground">Permanent Address</dt><dd className="font-medium text-foreground">{String(privateInfo?.permanent_address || "—")}</dd></div>
+        <div>
+          <dt className="text-muted-foreground">Emergency Contact</dt>
+          <dd className="font-medium text-foreground">
+            {privateInfo?.emergency_contact_name
+              ? `${String(privateInfo.emergency_contact_name)} (${String(privateInfo.emergency_contact_relation || "Emergency")}) · ${String(privateInfo.emergency_contact_phone || "No phone")}`
+              : "Not recorded"}
+          </dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+export function EmployeeEducationExperiencePanel({
+  employeeId,
+  onboardingId,
+  initialEducation,
+  initialExperience,
+  canManage,
+  onChanged
+}: {
+  employeeId?: string | null;
+  onboardingId?: string | null;
+  initialEducation: Array<Record<string, unknown>>;
+  initialExperience: Array<Record<string, unknown>>;
+  canManage: boolean;
+  onChanged?: () => void;
+}) {
+  const [education, setEducation] = React.useState(initialEducation);
+  const [experience, setExperience] = React.useState(initialExperience);
+  const [busy, setBusy] = React.useState(false);
+
+  const [eduOpen, setEduOpen] = React.useState(false);
+  const [eduEditId, setEduEditId] = React.useState<string | null>(null);
+  const [eduFile, setEduFile] = React.useState<File | null>(null);
+  const [eduForm, setEduForm] = React.useState({
+    qualification: "Bachelor's",
+    degree: "",
+    specialization: "",
+    institution: "",
+    startYear: "",
+    completionYear: "",
+    grade: ""
+  });
+
+  const [expOpen, setExpOpen] = React.useState(false);
+  const [expEditId, setExpEditId] = React.useState<string | null>(null);
+  const [expFile, setExpFile] = React.useState<File | null>(null);
+  const [expForm, setExpForm] = React.useState({
+    organizationName: "",
+    designation: "",
+    startDate: "",
+    endDate: "",
+    responsibilities: ""
+  });
+
+  React.useEffect(() => { setEducation(initialEducation); }, [initialEducation]);
+  React.useEffect(() => { setExperience(initialExperience); }, [initialExperience]);
+
+  const ownerTargetId = employeeId ?? onboardingId ?? null;
+
+  const saveEducation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerTargetId || busy) return;
+    setBusy(true);
+    try {
+      let certFileId: string | null | undefined = undefined;
+      if (eduFile) {
+        const uploaded = await uploadPrivateHrFile(eduFile, "employee_document", ownerTargetId, "degree_certificate");
+        if (!uploaded) { setBusy(false); return; }
+        certFileId = uploaded.fileId;
+      }
+      if (eduEditId) {
+        const upd = await callAction(updateEmployeeEducationAction(eduEditId, {
+          qualification: eduForm.qualification,
+          degree: eduForm.degree,
+          specialization: eduForm.specialization || null,
+          institution: eduForm.institution,
+          startYear: eduForm.startYear ? Number(eduForm.startYear) : null,
+          completionYear: eduForm.completionYear ? Number(eduForm.completionYear) : null,
+          grade: eduForm.grade || null,
+          ...(certFileId ? { certificateFileId: certFileId } : {})
+        }));
+        setEducation((prev) => prev.map((row) => String(row.id) === eduEditId ? (upd as Record<string, unknown>) : row));
+        toast.success("Education record updated.");
+      } else {
+        const ins = await callAction(addEmployeeEducationAction({
+          employeeId: employeeId ?? null,
+          onboardingId: onboardingId ?? null,
+          qualification: eduForm.qualification,
+          degree: eduForm.degree,
+          specialization: eduForm.specialization || null,
+          institution: eduForm.institution,
+          startYear: eduForm.startYear ? Number(eduForm.startYear) : null,
+          completionYear: eduForm.completionYear ? Number(eduForm.completionYear) : null,
+          grade: eduForm.grade || null,
+          certificateFileId: certFileId ?? null
+        }));
+        setEducation((prev) => [ins as Record<string, unknown>, ...prev]);
+        toast.success("Education record saved.");
+      }
+      setEduOpen(false);
+      setEduEditId(null);
+      setEduFile(null);
+      onChanged?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save education record.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveExperience = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ownerTargetId || busy) return;
+    setBusy(true);
+    try {
+      let letterFileId: string | null | undefined = undefined;
+      if (expFile) {
+        const uploaded = await uploadPrivateHrFile(expFile, "employee_document", ownerTargetId, "experience_letter");
+        if (!uploaded) { setBusy(false); return; }
+        letterFileId = uploaded.fileId;
+      }
+      if (expEditId) {
+        const upd = await callAction(updateEmployeeExperienceAction(expEditId, {
+          organizationName: expForm.organizationName,
+          designation: expForm.designation,
+          startDate: expForm.startDate,
+          endDate: expForm.endDate || null,
+          responsibilities: expForm.responsibilities || null
+        }));
+        setExperience((prev) => prev.map((row) => String(row.id) === expEditId ? (upd as Record<string, unknown>) : row));
+        toast.success("Previous employment updated.");
+      } else {
+        const ins = await callAction(addEmployeeExperienceAction({
+          employeeId: employeeId ?? null,
+          onboardingId: onboardingId ?? null,
+          organizationName: expForm.organizationName,
+          designation: expForm.designation,
+          startDate: expForm.startDate,
+          endDate: expForm.endDate || null,
+          responsibilities: expForm.responsibilities || null,
+          experienceLetterFileId: letterFileId ?? null
+        }));
+        setExperience((prev) => [ins as Record<string, unknown>, ...prev]);
+        toast.success("Previous employment added.");
+      }
+      setExpOpen(false);
+      setExpEditId(null);
+      setExpFile(null);
+      onChanged?.();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save previous employment.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="grid gap-6 md:grid-cols-2">
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">Education ({education.length})</h3>
+          {canManage && ownerTargetId ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setEduEditId(null);
+                setEduForm({ qualification: "Bachelor's", degree: "", specialization: "", institution: "", startYear: "", completionYear: "", grade: "" });
+                setEduFile(null);
+                setEduOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Education
+            </Button>
+          ) : null}
+        </div>
+        {education.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No education records yet.</p>
+        ) : (
+          <ul className="space-y-2 text-xs">
+            {education.map((ed) => (
+              <li key={String(ed.id)} className="rounded-lg border border-border p-3 space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-foreground">{String(ed.degree)} ({String(ed.qualification)})</p>
+                    <p className="text-muted-foreground">
+                      {String(ed.institution)}{ed.specialization ? ` · ${String(ed.specialization)}` : ""}
+                      {ed.completion_year ? ` · ${String(ed.completion_year)}` : ""}
+                    </p>
+                  </div>
+                  <StatusBadge value={String(ed.verification_status ?? "pending")} domain="hr_document" />
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {ed.certificate_file_id ? (
+                    <Button size="sm" variant="ghost" onClick={() => void openPrivateHrFile(String(ed.certificate_file_id), true)}>
+                      <Eye className="h-3.5 w-3.5" /> View Certificate
+                    </Button>
+                  ) : null}
+                  {canManage ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setEduEditId(String(ed.id));
+                          setEduForm({
+                            qualification: String(ed.qualification || "Bachelor's"),
+                            degree: String(ed.degree || ""),
+                            specialization: String(ed.specialization || ""),
+                            institution: String(ed.institution || ""),
+                            startYear: ed.start_year ? String(ed.start_year) : "",
+                            completionYear: ed.completion_year ? String(ed.completion_year) : "",
+                            grade: String(ed.grade || "")
+                          });
+                          setEduFile(null);
+                          setEduOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await callAction(deleteEmployeeEducationAction(String(ed.id)));
+                            setEducation((prev) => prev.filter((x) => String(x.id) !== String(ed.id)));
+                            toast.success("Education record deleted.");
+                            onChanged?.();
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">Previous Employment ({experience.length})</h3>
+          {canManage && ownerTargetId ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setExpEditId(null);
+                setExpForm({ organizationName: "", designation: "", startDate: "", endDate: "", responsibilities: "" });
+                setExpFile(null);
+                setExpOpen(true);
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Experience
+            </Button>
+          ) : null}
+        </div>
+        {experience.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No previous employment records yet.</p>
+        ) : (
+          <ul className="space-y-2 text-xs">
+            {experience.map((ex) => (
+              <li key={String(ex.id)} className="rounded-lg border border-border p-3 space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-foreground">{String(ex.designation)} at {String(ex.organization_name)}</p>
+                    <p className="text-muted-foreground">
+                      {formatDate(String(ex.start_date))} to {ex.end_date ? formatDate(String(ex.end_date)) : "Present"}
+                    </p>
+                  </div>
+                  <StatusBadge value={String(ex.verification_status ?? "pending")} domain="hr_document" />
+                </div>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {ex.experience_letter_file_id ? (
+                    <Button size="sm" variant="ghost" onClick={() => void openPrivateHrFile(String(ex.experience_letter_file_id), true)}>
+                      <Eye className="h-3.5 w-3.5" /> View Letter
+                    </Button>
+                  ) : null}
+                  {canManage ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setExpEditId(String(ex.id));
+                          setExpForm({
+                            organizationName: String(ex.organization_name || ""),
+                            designation: String(ex.designation || ""),
+                            startDate: String(ex.start_date || ""),
+                            endDate: String(ex.end_date || ""),
+                            responsibilities: String(ex.responsibilities || "")
+                          });
+                          setExpFile(null);
+                          setExpOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            await callAction(deleteEmployeeExperienceAction(String(ex.id)));
+                            setExperience((prev) => prev.filter((x) => String(x.id) !== String(ex.id)));
+                            toast.success("Experience record deleted.");
+                            onChanged?.();
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-[var(--danger)]" />
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <Drawer open={eduOpen} onClose={() => setEduOpen(false)} title={eduEditId ? "Edit Education Record" : "Add Education Record"}>
+        <form onSubmit={saveEducation} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label="Qualification" required><Input required value={eduForm.qualification} onChange={(e) => setEduForm({ ...eduForm, qualification: e.target.value })} /></FormField>
+            <FormField label="Degree / Course" required><Input required value={eduForm.degree} onChange={(e) => setEduForm({ ...eduForm, degree: e.target.value })} /></FormField>
+            <FormField label="Institution" required><Input required value={eduForm.institution} onChange={(e) => setEduForm({ ...eduForm, institution: e.target.value })} /></FormField>
+            <FormField label="Specialization"><Input value={eduForm.specialization} onChange={(e) => setEduForm({ ...eduForm, specialization: e.target.value })} /></FormField>
+            <FormField label="Start Year"><Input type="number" value={eduForm.startYear} onChange={(e) => setEduForm({ ...eduForm, startYear: e.target.value })} /></FormField>
+            <FormField label="Completion Year"><Input type="number" value={eduForm.completionYear} onChange={(e) => setEduForm({ ...eduForm, completionYear: e.target.value })} /></FormField>
+          </div>
+          <FormField label="Supporting Certificate (PDF/Image to R2)">
+            <Input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setEduFile(e.target.files?.[0] ?? null)} />
+          </FormField>
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="outline" onClick={() => setEduOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Saving..." : "Save Education"}</Button>
+          </div>
+        </form>
+      </Drawer>
+
+      <Drawer open={expOpen} onClose={() => setExpOpen(false)} title={expEditId ? "Edit Previous Employment" : "Add Previous Employment"}>
+        <form onSubmit={saveExperience} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormField label="Previous Company" required><Input required value={expForm.organizationName} onChange={(e) => setExpForm({ ...expForm, organizationName: e.target.value })} /></FormField>
+            <FormField label="Designation" required><Input required value={expForm.designation} onChange={(e) => setExpForm({ ...expForm, designation: e.target.value })} /></FormField>
+            <FormField label="Start Date" required><Input type="date" required value={expForm.startDate} onChange={(e) => setExpForm({ ...expForm, startDate: e.target.value })} /></FormField>
+            <FormField label="End Date"><Input type="date" value={expForm.endDate} onChange={(e) => setExpForm({ ...expForm, endDate: e.target.value })} /></FormField>
+          </div>
+          <FormField label="Responsibilities / Relevant Experience">
+            <Textarea rows={2} value={expForm.responsibilities} onChange={(e) => setExpForm({ ...expForm, responsibilities: e.target.value })} />
+          </FormField>
+          {!expEditId ? (
+            <FormField label="Experience / Relieving Letter (PDF/Image to R2)">
+              <Input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setExpFile(e.target.files?.[0] ?? null)} />
+            </FormField>
+          ) : null}
+          <div className="flex justify-end gap-2 border-t border-border pt-4">
+            <Button type="button" variant="outline" onClick={() => setExpOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Saving..." : "Save Experience"}</Button>
+          </div>
+        </form>
+      </Drawer>
+    </div>
+  );
+}
+
 export function EmployeeEditPanel({
   employee,
   teams,
   managers,
   departments,
   designations,
+  workLocations = [],
+  workSchedules = [],
   accountActivity
 }: {
   employee: Record<string, unknown>;
@@ -170,14 +717,22 @@ export function EmployeeEditPanel({
   managers: Array<{ id: string; full_name: string }>;
   departments: Array<{ id: string; name: string }>;
   designations: Array<{ id: string; name: string }>;
+  workLocations?: Array<{ id: string; name: string }>;
+  workSchedules?: Array<{ id: string; name: string }>;
   accountActivity: Array<{ id: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
 }) {
   const [editForm, setEditForm] = React.useState({
     fullName: String(employee.full_name || ""),
+    preferredName: String(employee.preferred_name || ""),
     phone: String(employee.phone || ""),
     designation: String(employee.designation || ""),
     department: String(employee.department || ""),
     joiningDate: String(employee.joining_date || ""),
+    employmentType: String(employee.employment_type || "permanent"),
+    workLocationBase: String(employee.work_location_base || ""),
+    workScheduleId: String(employee.work_schedule_id || ""),
+    probationEndDate: String(employee.probation_end_date || ""),
+    noticePeriodDays: String(employee.notice_period_days ?? 30),
     reason: ""
   });
   const [emailForm, setEmailForm] = React.useState({
@@ -214,10 +769,16 @@ export function EmployeeEditPanel({
     if (busy) return;
     const parsed = adminEditEmployeeSchema.safeParse({
       fullName: editForm.fullName,
+      preferredName: editForm.preferredName || null,
       phone: editForm.phone || null,
       designation: editForm.designation || null,
       department: editForm.department || null,
       joiningDate: editForm.joiningDate || null,
+      employmentType: editForm.employmentType as never,
+      workLocationBase: editForm.workLocationBase || null,
+      workScheduleId: editForm.workScheduleId || null,
+      probationEndDate: editForm.probationEndDate || null,
+      noticePeriodDays: editForm.noticePeriodDays ? Number(editForm.noticePeriodDays) : undefined,
       reason: editForm.reason
     });
     if (!parsed.success) {
@@ -411,7 +972,32 @@ export function EmployeeEditPanel({
             <FormField label="Joining Date">
               <Input type="date" value={editForm.joiningDate} onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })} />
             </FormField>
-            <FormField label="Reason for Change" required>
+            <FormField label="Employment Type">
+              <SelectNative value={editForm.employmentType} onChange={(e) => setEditForm({ ...editForm, employmentType: e.target.value })}>
+                {["permanent", "probation", "contract", "internship", "consultant", "part_time", "temporary"].map((t) => (
+                  <option key={t} value={t}>{humanizeValue(t)}</option>
+                ))}
+              </SelectNative>
+            </FormField>
+            <FormField label="Work Location">
+              <SelectNative value={editForm.workLocationBase} onChange={(e) => setEditForm({ ...editForm, workLocationBase: e.target.value })}>
+                <option value="">Select work location...</option>
+                {editForm.workLocationBase && !workLocations.some((w) => w.name === editForm.workLocationBase) ? (
+                  <option value={editForm.workLocationBase}>{editForm.workLocationBase}</option>
+                ) : null}
+                {workLocations.map((w) => <option key={w.id} value={w.name}>{w.name}</option>)}
+              </SelectNative>
+            </FormField>
+            <FormField label="Work Schedule">
+              <SelectNative value={editForm.workScheduleId} onChange={(e) => setEditForm({ ...editForm, workScheduleId: e.target.value })}>
+                <option value="">Default Organization Schedule</option>
+                {workSchedules.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </SelectNative>
+            </FormField>
+            <FormField label="Notice Period (Days)">
+              <Input type="number" min={0} max={365} value={editForm.noticePeriodDays} onChange={(e) => setEditForm({ ...editForm, noticePeriodDays: e.target.value })} />
+            </FormField>
+            <FormField label="Reason for Change" required className="sm:col-span-2">
               <Input required placeholder="Why are you making this change?" value={editForm.reason} onChange={(e) => setEditForm({ ...editForm, reason: e.target.value })} />
             </FormField>
             <div className="sm:col-span-3 flex justify-end">

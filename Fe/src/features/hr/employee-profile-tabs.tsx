@@ -21,6 +21,7 @@ const EMP_TABS = [
   "Personal Information",
   "Lifecycle & Assets",
   "Documents",
+  "Bank Account",
   "ID Card",
   "Letters & Policies",
   "Attendance",
@@ -38,6 +39,7 @@ const TAB_PARAMS: Record<string, EmpTab> = {
   personal: "Personal Information",
   lifecycle: "Lifecycle & Assets",
   documents: "Documents",
+  bank: "Bank Account",
   "id-card": "ID Card",
   letters: "Letters & Policies",
   attendance: "Attendance",
@@ -52,6 +54,7 @@ export function EmployeeProfileTabs({
   employee,
   canReadPrivate,
   canReadDocs,
+  canReadBank,
   canReadAttendance,
   canReadIdCard,
   canReadLetters,
@@ -64,6 +67,7 @@ export function EmployeeProfileTabs({
   liveStatus,
   attendanceSlot,
   documentsSlot,
+  bankSlot,
   privateInfoSlot,
   lifecycleSlot,
   idCardSlot,
@@ -75,6 +79,7 @@ export function EmployeeProfileTabs({
   employee: Record<string, unknown>;
   canReadPrivate: boolean;
   canReadDocs: boolean;
+  canReadBank?: boolean;
   canReadAttendance?: boolean;
   canReadIdCard?: boolean;
   canReadLetters?: boolean;
@@ -87,6 +92,7 @@ export function EmployeeProfileTabs({
   liveStatus?: { presenceStatus: string; workLocation: string; availabilityStatus: string } | null;
   attendanceSlot?: React.ReactNode;
   documentsSlot?: React.ReactNode;
+  bankSlot?: React.ReactNode;
   privateInfoSlot?: React.ReactNode;
   lifecycleSlot?: React.ReactNode;
   idCardSlot?: React.ReactNode;
@@ -107,6 +113,7 @@ export function EmployeeProfileTabs({
     if (t === "Attendance") return Boolean(canReadAttendance || isSelf);
     if (t === "Personal Information") return canReadPrivate;
     if (t === "Documents") return canReadDocs;
+    if (t === "Bank Account") return Boolean(canReadBank);
     if (t === "ID Card") return Boolean(canReadIdCard || isSelf);
     if (t === "Letters & Policies") return Boolean(canReadLetters || isSelf);
     if (t === "Leave") return Boolean(canReadLeave || isSelf);
@@ -218,6 +225,8 @@ export function EmployeeProfileTabs({
           ) : null}
 
           {activeTab === "Documents" ? documentsSlot ?? null : null}
+
+          {activeTab === "Bank Account" ? bankSlot ?? null : null}
 
           {activeTab === "ID Card" ? idCardSlot ?? null : null}
 

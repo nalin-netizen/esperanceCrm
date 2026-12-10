@@ -71,7 +71,11 @@ export type PermissionAction =
   | "id_card:generate"
   | "id_card:revoke"
   | "id_card:manage_templates"
-  | "template:manage";
+  | "template:manage"
+  | "bank:read"
+  | "bank:read_full"
+  | "bank:manage"
+  | "bank:verify";
 
 export type { AccessScope };
 
@@ -148,7 +152,11 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "id_card:generate": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
   "id_card:revoke": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "id_card:manage_templates": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
-  "template:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
+  "template:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "bank:read": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
+  "bank:read_full": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "bank:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  "bank:verify": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
 };
 
 export const CORE_ADMIN_PROTECTED_ACTIONS = new Set<PermissionAction>([
@@ -195,6 +203,7 @@ const PERMISSION_MODULES: Record<string, string> = {
   leave_balance: "Leave & Policies",
   policy: "Leave & Policies",
   salary: "Payroll & Compensation",
+  bank: "Payroll & Compensation",
   payroll: "Payroll & Compensation",
   payslip: "Payroll & Compensation",
   reimbursement: "Payroll & Compensation",

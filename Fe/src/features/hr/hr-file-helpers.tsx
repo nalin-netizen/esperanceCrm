@@ -17,7 +17,8 @@ export interface UploadedHrFileResult {
 export async function uploadPrivateHrFile(
   file: File,
   entityType: "employee_document" | "candidate_resume" | "reimbursement_claim" | "employee_avatar",
-  entityId?: string | null
+  entityId?: string | null,
+  subCategory?: string | null
 ): Promise<UploadedHrFileResult | null> {
   if (file.size <= 0 || file.size > 15 * 1024 * 1024) {
     toast.error("File size must be between 1 byte and 15 MB.");
@@ -31,6 +32,7 @@ export async function uploadPrivateHrFile(
       scope: "hr_confidential",
       entityType,
       entityId: entityId ?? null,
+      subCategory: subCategory ?? null,
       filename: file.name,
       mimeType,
       sizeBytes: file.size
@@ -63,13 +65,23 @@ export async function uploadPrivateHrFile(
   };
 }
 
-export async function openPrivateHrFile(fileId: string) {
-  const res = await fetch(`/api/files/download?fileId=${encodeURIComponent(fileId)}`);
+export async function getPrivateHrFileUrl(fileId: string, inline = false): Promise<{
+  downloadUrl: string | null;
+  filename?: string;
+  mimeType?: string;
+} | null> {
+  const res = await fetch(`/api/files/download?fileId=${encodeURIComponent(fileId)}${inline ? "&inline=1" : ""}`);
   const data = await res.json();
   if (!res.ok) {
     toast.error(data?.error?.message || "Unable to access private file.");
-    return;
+    return null;
   }
+  return data;
+}
+
+export async function openPrivateHrFile(fileId: string, inline = false) {
+  const data = await getPrivateHrFileUrl(fileId, inline);
+  if (!data) return;
   if (!data.downloadUrl) {
     toast.info(`Private storage key registered (${String(data.filename || "file")}). Configure R2 credentials to stream live bytes.`);
     return;
