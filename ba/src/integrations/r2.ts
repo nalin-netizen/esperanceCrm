@@ -26,7 +26,24 @@ const EXTENSION_MIME_ALLOWLIST: Record<string, Set<string>> = {
   ".webp": new Set(["image/webp"])
 };
 
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_FILE_SIZE_BYTES = 20 * 1024 * 1024; // absolute ceiling; per-category limits are stricter
+
+/** Approved per-category upload limits (bytes). Photographs 5 MB, standard documents 10 MB, large approved documents 20 MB. */
+export const UPLOAD_SIZE_LIMITS = {
+  photograph: 5 * 1024 * 1024,
+  standard: 10 * 1024 * 1024,
+  large: 20 * 1024 * 1024
+} as const;
+
+const LARGE_DOCUMENT_CATEGORIES = new Set(["employment_contract", "signed_appointment_letter", "signed_offer_letter", "other"]);
+
+export function resolveUploadSizeLimit(entityType: string, subCategory?: string | null): number {
+  if (entityType === "employee_avatar" || subCategory === "photograph") return UPLOAD_SIZE_LIMITS.photograph;
+  if (entityType === "employee_document") {
+    return subCategory && LARGE_DOCUMENT_CATEGORIES.has(subCategory) ? UPLOAD_SIZE_LIMITS.large : UPLOAD_SIZE_LIMITS.standard;
+  }
+  return 15 * 1024 * 1024;
+}
 
 export function isR2Configured(): boolean {
   const env = getServerEnv();
@@ -40,6 +57,10 @@ function getR2Client(): S3Client {
   }
   return new S3Client({
     region: "auto",
+    // R2 + browser PUTs: only add checksums when an operation requires them, otherwise the
+    // SDK signs x-amz-checksum-* parameters that a plain browser upload cannot satisfy.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     endpoint: `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     credentials: {
       accessKeyId: env.R2_ACCESS_KEY_ID,
@@ -141,7 +162,7 @@ export function generateServerObjectKey(input: {
   const fileUuid = crypto.randomUUID();
 
   if (input.entityId && (input.entityType === "employee_avatar" || input.entityType === "employee_document")) {
-    if (input.entityType === "employee_avatar") {
+    if (input.entityType === "employee_avatar" || input.subCategory === "photograph") {
       return `employees/${input.entityId}/photos/${fileUuid}${ext}`;
     }
     const cleanSub = (input.subCategory ?? "general")
@@ -211,6 +232,27 @@ export async function createPresignedDownloadUrl(input: {
   return { downloadUrl, expiresInSeconds: SIGNED_URL_TTL_SECONDS };
 }
 
+/** Server-side write of already-validated bytes into a private bucket. */
+export async function putR2Object(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+  mimeType: string;
+  bytes: Buffer;
+  checksumSha256Hex?: string;
+}): Promise<void> {
+  const client = getR2Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: resolveBucketName(input.scope),
+      Key: input.objectKey,
+      ContentType: input.mimeType,
+      ContentLength: input.bytes.length,
+      Body: input.bytes,
+      Metadata: input.checksumSha256Hex ? { sha256: input.checksumSha256Hex } : undefined
+    })
+  );
+}
+
 export async function deleteR2Object(input: {
   scope: StorageBucketScope;
   objectKey: string;
@@ -242,6 +284,24 @@ export async function listR2Objects(input: {
       size: Number(o.Size ?? 0),
       lastModified: o.LastModified?.toISOString()
     }));
+}
+
+/** Reads a private object fully (bounded by the upload ceiling) for signature and checksum verification. */
+export async function readR2ObjectBytes(input: {
+  scope: StorageBucketScope;
+  objectKey: string;
+}): Promise<Buffer | null> {
+  const client = getR2Client();
+  const bucket = resolveBucketName(input.scope);
+  try {
+    const res = await client.send(new GetObjectCommand({ Bucket: bucket, Key: input.objectKey }));
+    if (!res.Body) return null;
+    const bytes = await res.Body.transformToByteArray();
+    if (bytes.byteLength > MAX_FILE_SIZE_BYTES) return null;
+    return Buffer.from(bytes);
+  } catch {
+    return null;
+  }
 }
 
 export async function verifyUploadedObjectExists(input: {

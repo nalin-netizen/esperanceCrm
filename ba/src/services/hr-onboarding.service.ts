@@ -1,7 +1,18 @@
-import { requirePermission } from "@ba/authorization";
+import { canPerform, requirePermission } from "@ba/authorization";
 import { createServiceRoleSupabaseClient, isSupabaseConfigured } from "@ba/integrations";
 import type { AppRole } from "@ba/types";
-import { AppError, encryptSensitiveValue, maskPanNumber, normalizeEmail, normalizePhone } from "@ba/utils";
+import { AppError, decryptSensitiveValue, encryptSensitiveValue, maskPanNumber, normalizeEmail, normalizePhone } from "@ba/utils";
+import {
+  calculateCompensation,
+  composeDisplayName,
+  isValidCalendarDate,
+  PAN_PATTERN,
+  rupeesToPaise,
+  SERVER_CONTROLLED_DRAFT_KEYS,
+  validateOnboardingPayload,
+  type OnboardingCompensationDraft,
+  type OnboardingFormPayload
+} from "@ba/validation";
 import { AuditService } from "./audit.service";
 import { assertValidUuid, LIST_LIMIT, type ServiceContext, unwrapSupabaseError } from "./base";
 import { EmployeeBankingService } from "./employee-banking.service";
@@ -161,6 +172,112 @@ function computeOnboardingCompletion(payload: Record<string, unknown>, step: num
   ];
   const score = checks.filter(Boolean).length;
   return Math.min(100, Math.round((score / checks.length) * 100));
+}
+
+/** Removes server-only secrets from onboarding rows before they leave the service. */
+export function redactOnboardingRecord<T>(row: T): T {
+  if (!row || typeof row !== "object") return row;
+  const r = { ...(row as Record<string, unknown>) };
+  if (r.draft_payload && typeof r.draft_payload === "object") {
+    const d = { ...(r.draft_payload as Record<string, unknown>) };
+    delete d.panEncrypted;
+    delete d.panNumber;
+    delete d.bankAccountNumber;
+    r.draft_payload = d;
+  }
+  return r as T;
+}
+
+function addMonthsIso(iso: string, months: number): string | undefined {
+  if (!isValidCalendarDate(iso) || !Number.isInteger(months) || months < 0) return undefined;
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1 + months, 1));
+  const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate();
+  t.setUTCDate(Math.min(d, last));
+  return t.toISOString().slice(0, 10);
+}
+
+function validateEducationInput(input: {
+  qualification?: string;
+  degree?: string;
+  institution?: string;
+  startYear?: number | null;
+  completionYear?: number | null;
+  grade?: string | null;
+}, partial: boolean) {
+  const req = (v: string | undefined, label: string) => {
+    if (!partial || v !== undefined) {
+      if (!v || !v.trim()) throw new AppError("VALIDATION_ERROR", `${label} is required.`, 400);
+      if (v.trim().length > 150) throw new AppError("VALIDATION_ERROR", `${label} is too long (max 150).`, 400);
+    }
+  };
+  req(input.qualification, "Qualification");
+  req(input.degree, "Degree or course");
+  req(input.institution, "Institution");
+  const thisYear = new Date().getUTCFullYear();
+  for (const [label, y] of [["Start year", input.startYear], ["Completion year", input.completionYear]] as const) {
+    if (y !== undefined && y !== null && (!Number.isInteger(y) || y < 1950 || y > thisYear + 6)) {
+      throw new AppError("VALIDATION_ERROR", `${label} must be between 1950 and ${thisYear + 6}.`, 400);
+    }
+  }
+  if (input.startYear && input.completionYear && input.completionYear < input.startYear) {
+    throw new AppError("VALIDATION_ERROR", "Completion year cannot be before the start year.", 400);
+  }
+  if (input.grade && input.grade.trim().length > 20) {
+    throw new AppError("VALIDATION_ERROR", "Grade or percentage is too long (max 20).", 400);
+  }
+}
+
+function validateExperienceInput(input: {
+  organizationName?: string;
+  designation?: string;
+  startDate?: string;
+  endDate?: string | null;
+  responsibilities?: string | null;
+}, partial: boolean) {
+  const today = new Date().toISOString().slice(0, 10);
+  const req = (v: string | undefined, label: string) => {
+    if (!partial || v !== undefined) {
+      if (!v || !v.trim()) throw new AppError("VALIDATION_ERROR", `${label} is required.`, 400);
+      if (v.trim().length > 150) throw new AppError("VALIDATION_ERROR", `${label} is too long (max 150).`, 400);
+    }
+  };
+  req(input.organizationName, "Company name");
+  req(input.designation, "Designation");
+  if (!partial || input.startDate !== undefined) {
+    if (!input.startDate || !isValidCalendarDate(input.startDate)) throw new AppError("VALIDATION_ERROR", "A valid start date is required.", 400);
+    if (input.startDate > today) throw new AppError("VALIDATION_ERROR", "Start date cannot be in the future.", 400);
+  }
+  if (input.endDate) {
+    if (!isValidCalendarDate(input.endDate)) throw new AppError("VALIDATION_ERROR", "End date is not a valid date.", 400);
+    if (input.endDate > today) throw new AppError("VALIDATION_ERROR", "End date cannot be in the future.", 400);
+    if (input.startDate && input.endDate < input.startDate) throw new AppError("VALIDATION_ERROR", "End date must be after the start date.", 400);
+  }
+  if (input.responsibilities && input.responsibilities.length > 2000) {
+    throw new AppError("VALIDATION_ERROR", "Responsibilities are too long (max 2000).", 400);
+  }
+}
+
+/**
+ * Confirms a file may be attached to this onboarding draft / employee: it must belong to the
+ * same owner (prevents identifier substitution) and pass storage integrity verification.
+ */
+async function assertAttachableFile(ctx: ServiceContext, fileId: string | null | undefined, ownerIds: Array<string | null | undefined>) {
+  if (!fileId) return;
+  assertValidUuid(fileId, "file");
+  const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+  const fRes = await dbClient.from("files").select("id, entity_id, entity_type, status").eq("id", fileId).maybeSingle();
+  const file = fRes.data as { id: string; entity_id: string | null; entity_type: string; status: string } | null;
+  const owners = ownerIds.filter((x): x is string => Boolean(x));
+  if (!file || !file.entity_id || !owners.includes(file.entity_id) || file.entity_type !== "employee_document") {
+    throw new AppError("FORBIDDEN", "This file does not belong to the employee record being edited.", 403);
+  }
+  if (file.status === "deleted" || file.status === "quarantined") {
+    throw new AppError("INVALID_STATE", "This file was removed or quarantined. Upload it again.", 409);
+  }
+  if (file.status !== "verified") {
+    await FileService.verifyUpload(ctx, fileId);
+  }
 }
 
 export class HrOnboardingService {
@@ -349,6 +466,298 @@ export class HrOnboardingService {
     return created;
   }
 
+  /**
+   * Saves the single-page onboarding form. Validates every present value (draft mode),
+   * checks relationships against live Supabase configuration, enforces official email
+   * uniqueness, encrypts PAN server-side and never trusts browser-sent approval state.
+   */
+  static async saveOnboardingForm(
+    ctx: ServiceContext,
+    input: { id?: string | null; payload: OnboardingFormPayload; status?: OnboardingWorkflowStatus }
+  ) {
+    requirePermission(ctx.actor, "onboarding:manage");
+    const raw = { ...(input.payload ?? {}) } as OnboardingFormPayload & Record<string, unknown>;
+    for (const key of SERVER_CONTROLLED_DRAFT_KEYS) delete raw[key];
+    const fullName = (raw.fullName && raw.fullName.trim()) || composeDisplayName(raw);
+    raw.fullName = fullName;
+
+    const errors = validateOnboardingPayload(raw, "draft");
+    const errorKeys = Object.keys(errors);
+    if (errorKeys.length > 0) {
+      throw new AppError("VALIDATION_ERROR", `${errors[errorKeys[0]!]} (${errorKeys[0]})`, 400, errors);
+    }
+    if (input.status && !["draft", "information_pending", "documents_pending", "under_verification", "approval_pending", "ready_for_activation"].includes(input.status)) {
+      throw new AppError("INVALID_STATE", "This status cannot be set from the onboarding form.", 400);
+    }
+
+    if (input.id) assertValidUuid(input.id, "onboarding");
+    const before = input.id
+      ? unwrapSupabaseError<Record<string, unknown>>(
+          await ctx.db.from("employee_onboarding").select("*").eq("id", input.id).single(),
+          "Onboarding record not found"
+        )
+      : null;
+    const beforeDraft = ((before?.draft_payload ?? {}) as Record<string, unknown>);
+    if (before?.status === "completed") {
+      throw new AppError("INVALID_STATE", "Onboarding is complete. Edit the employee from their profile.", 409);
+    }
+
+    // ---- Relationship checks against live configuration (never hardcoded lists)
+    const checks: Array<Promise<void>> = [];
+    const mustExist = (label: string, field: string, q: PromiseLike<{ data: unknown; error: unknown }>) =>
+      checks.push(
+        Promise.resolve(q).then((r) => {
+          if (r.error || !r.data) throw new AppError("VALIDATION_ERROR", `${label} is not a valid active option.`, 400, { [field]: `${label} is not a valid active option.` });
+        })
+      );
+    if (raw.department) mustExist("Department", "department", ctx.db.from("departments").select("id").eq("name", raw.department).eq("is_active", true).maybeSingle());
+    if (raw.designation) mustExist("Designation", "designation", ctx.db.from("designations").select("id").eq("name", raw.designation).eq("is_active", true).maybeSingle());
+    if (raw.workLocationBase) mustExist("Work location", "workLocationBase", ctx.db.from("work_locations").select("id").eq("name", raw.workLocationBase).eq("is_active", true).maybeSingle());
+    if (raw.workScheduleId) { assertValidUuid(raw.workScheduleId, "work schedule"); mustExist("Work schedule", "workScheduleId", ctx.db.from("work_schedules").select("id").eq("id", raw.workScheduleId).maybeSingle()); }
+    if (raw.teamId) { assertValidUuid(raw.teamId, "team"); mustExist("Team", "teamId", ctx.db.from("teams").select("id").eq("id", raw.teamId).maybeSingle()); }
+    if (raw.reportingManagerId) {
+      assertValidUuid(raw.reportingManagerId, "reporting manager");
+      if (before?.employee_id && raw.reportingManagerId === before.employee_id) {
+        throw new AppError("VALIDATION_ERROR", "An employee cannot report to themselves.", 400, { reportingManagerId: "An employee cannot report to themselves." });
+      }
+      mustExist("Reporting manager", "reportingManagerId", ctx.db.from("profiles").select("id").eq("id", raw.reportingManagerId).eq("employment_status", "active").maybeSingle());
+    }
+    if (raw.targetRole) {
+      if (!["admin", "ops_manager", "manager", "hr", "sdr", "bdm", "sales"].includes(raw.targetRole)) {
+        throw new AppError("VALIDATION_ERROR", "Select a valid role.", 400, { targetRole: "Select a valid role." });
+      }
+      if (raw.targetRole === "admin" && ctx.actor.role !== "admin") {
+        throw new AppError("FORBIDDEN", "Only an Admin can prepare another Admin account.", 403, { targetRole: "Only an Admin can assign the Admin role." });
+      }
+    }
+    const workEmail = normalizeEmail(raw.workEmail);
+    if (workEmail) {
+      checks.push(
+        (async () => {
+          const [p, o] = await Promise.all([
+            ctx.db.from("profiles").select("id").ilike("email", workEmail).limit(1),
+            ctx.db.from("employee_onboarding").select("id").ilike("work_email", workEmail).neq("status", "cancelled").limit(2)
+          ]);
+          const clash = (p.data ?? []).length > 0 || (o.data ?? []).some((r: { id: string }) => r.id !== input.id);
+          if (clash) throw new AppError("DUPLICATE", "This official email is already used by another employee or onboarding record.", 409, { workEmail: "Official email is already in use." });
+        })()
+      );
+    }
+    await Promise.all(checks);
+
+    // ---- Sensitive identifiers: encrypt PAN, keep only the masked value in the draft
+    const sanitized: Record<string, unknown> = { ...raw };
+    delete sanitized.panNumber;
+    if (raw.panNumber && raw.panNumber.trim()) {
+      const pan = raw.panNumber.trim().toUpperCase();
+      if (!PAN_PATTERN.test(pan)) throw new AppError("VALIDATION_ERROR", "PAN must look like ABCDE1234F.", 400, { panNumber: "Invalid PAN format." });
+      sanitized.panEncrypted = encryptSensitiveValue(pan);
+      sanitized.panMasked = maskPanNumber(pan);
+    } else {
+      if (beforeDraft.panEncrypted) sanitized.panEncrypted = beforeDraft.panEncrypted;
+      if (beforeDraft.panMasked) sanitized.panMasked = beforeDraft.panMasked;
+    }
+    if (beforeDraft.photoFileId) sanitized.photoFileId = beforeDraft.photoFileId;
+    if (raw.permanentSameAsCurrent) sanitized.permanentAddress = { ...(raw.currentAddress ?? {}) };
+
+    // ---- Compensation approval is server-controlled; any change resets it to draft
+    const prevComp = (beforeDraft.compensation ?? null) as OnboardingCompensationDraft | null;
+    if (raw.compensation) {
+      const nextComp: OnboardingCompensationDraft = {
+        effectiveFrom: raw.compensation.effectiveFrom,
+        currency: "INR",
+        payFrequency: "monthly",
+        components: (raw.compensation.components ?? []).map((c) => ({
+          code: (c.code || c.name).trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").slice(0, 40),
+          name: c.name.trim(),
+          type: c.type,
+          frequency: c.frequency,
+          amount: c.amount.trim()
+        }))
+      };
+      const unchanged =
+        prevComp?.status === "approved" &&
+        JSON.stringify({ e: prevComp.effectiveFrom, c: prevComp.components }) === JSON.stringify({ e: nextComp.effectiveFrom, c: nextComp.components });
+      sanitized.compensation = unchanged
+        ? { ...nextComp, status: "approved", approvedBy: prevComp?.approvedBy ?? null, approvedAt: prevComp?.approvedAt ?? null }
+        : { ...nextComp, status: "draft", approvedBy: null, approvedAt: null };
+    } else if (prevComp) {
+      sanitized.compensation = prevComp;
+    }
+
+    const probationEnd =
+      raw.probationEndDate ||
+      (raw.joiningDate && raw.probationMonths ? addMonthsIso(raw.joiningDate, Number(raw.probationMonths)) : undefined);
+    if (probationEnd) sanitized.probationEndDate = probationEnd;
+
+    const saved = await HrOnboardingService.saveOnboardingDraft(ctx, {
+      id: input.id ?? null,
+      fullName,
+      workEmail: workEmail,
+      personalEmail: raw.personalEmail || null,
+      phone: raw.phone || null,
+      targetRole: (raw.targetRole as AppRole | undefined) ?? undefined,
+      department: raw.department || null,
+      designation: raw.designation || null,
+      employmentType: raw.employmentType || undefined,
+      workLocationBase: raw.workLocationBase || null,
+      workScheduleId: raw.workScheduleId || null,
+      joiningDate: raw.joiningDate || null,
+      status: input.status,
+      currentStep: 1,
+      draftPayload: sanitized,
+      replaceDraftPayload: true
+    });
+    return saved;
+  }
+
+  /** Admin approval of the onboarding salary structure (payroll:approve). */
+  static async approveOnboardingCompensation(ctx: ServiceContext, onboardingId: string) {
+    requirePermission(ctx.actor, "payroll:approve");
+    assertValidUuid(onboardingId, "onboarding");
+    const ob = unwrapSupabaseError<Record<string, unknown>>(
+      await ctx.db.from("employee_onboarding").select("*").eq("id", onboardingId).single(),
+      "Onboarding record not found"
+    );
+    if (ob.status === "completed") throw new AppError("INVALID_STATE", "Revise salary for completed onboarding from Payroll.", 409);
+    const draft = (ob.draft_payload ?? {}) as Record<string, unknown>;
+    const comp = draft.compensation as OnboardingCompensationDraft | undefined;
+    const errs = validateOnboardingPayload({ firstName: "x", compensation: comp }, "draft");
+    const totals = calculateCompensation(comp?.components ?? []);
+    if (!comp?.effectiveFrom || Object.keys(errs).some((k) => k.startsWith("compensation")) || totals.monthlyGrossPaise <= 0 || totals.monthlyNetPaise < 0) {
+      throw new AppError("VALIDATION_ERROR", "Save a valid salary structure (effective date and at least one earning) before approval.", 400);
+    }
+    const approved = { ...comp, status: "approved", approvedBy: ctx.actor.userId, approvedAt: new Date().toISOString() };
+    const upd = await ctx.db
+      .from("employee_onboarding")
+      .update({ draft_payload: { ...draft, compensation: approved } })
+      .eq("id", onboardingId)
+      .select("*")
+      .single();
+    const updated = redactOnboardingRecord(unwrapSupabaseError(upd, "Unable to approve salary structure"));
+    await AuditService.record(ctx, {
+      action: "hr.onboarding_compensation_approved",
+      entityType: "employee_onboarding",
+      entityId: onboardingId,
+      afterData: { annual_ctc_paise: totals.annualCtcPaise, monthly_gross_paise: totals.monthlyGrossPaise, effective_from: comp.effectiveFrom }
+    });
+    return updated;
+  }
+
+  /**
+   * Server-side final readiness check. Returns every unmet requirement, grouped by section,
+   * using live company document policy (hr_document_categories) for required documents.
+   */
+  static async evaluateCompletion(ctx: ServiceContext, onboardingId: string) {
+    requirePermission(ctx.actor, "onboarding:read");
+    const details = await HrOnboardingService.getOnboardingDetails(ctx, onboardingId);
+    const record = details.record;
+    const draft = (record.draft_payload ?? {}) as OnboardingFormPayload & Record<string, unknown>;
+    const issues: Array<{ section: string; field?: string; message: string }> = [];
+
+    const fieldErrors = validateOnboardingPayload(draft, "final");
+    const sectionOf = (key: string) =>
+      key.startsWith("currentAddress") || key.startsWith("permanentAddress")
+        ? "address"
+        : key.startsWith("emergency")
+          ? "emergency"
+          : key.startsWith("compensation")
+            ? "salary"
+            : ["department", "designation", "employmentType", "workLocationBase", "joiningDate", "probationEndDate", "noticePeriodDays", "workArrangement", "targetRole"].includes(key)
+              ? "employment"
+              : ["panNumber", "aadhaarLast4", "uanNumber", "esicNumber"].includes(key)
+                ? "identity"
+                : key === "experienceType"
+                  ? "experience"
+                  : "personal";
+    for (const [field, message] of Object.entries(fieldErrors)) issues.push({ section: sectionOf(field), field, message });
+
+    if (!draft.reportingManagerId && draft.targetRole !== "admin") {
+      issues.push({ section: "employment", field: "reportingManagerId", message: "Assign a reporting manager." });
+    }
+    if (details.education.length === 0) issues.push({ section: "education", message: "Add at least one educational qualification." });
+    if (draft.experienceType === "experienced" && details.experience.length === 0) {
+      issues.push({ section: "experience", message: "Add previous employment, or mark the employee as a fresher." });
+    }
+
+    const employmentType = String(record.employment_type || "permanent");
+    const catRes = await ctx.db.from("hr_document_categories").select("code, name, is_mandatory, applicable_employment_types");
+    const required = ((catRes.data ?? []) as Array<{ code: string; name: string; is_mandatory: boolean; applicable_employment_types: string[] | null }>)
+      .filter((c) => c.is_mandatory && (!c.applicable_employment_types || c.applicable_employment_types.includes(employmentType)));
+    const docs = details.documents as Array<Record<string, unknown>>;
+    const docFor = (codes: string[]) => docs.filter((d) => codes.includes(String(d.category_code ?? d.document_type)));
+    const bankProofCodes = ["cancelled_cheque", "bank_proof"];
+    let bankProofHandled = false;
+    for (const cat of required) {
+      const codes = bankProofCodes.includes(cat.code) ? bankProofCodes : [cat.code];
+      if (bankProofCodes.includes(cat.code)) {
+        if (bankProofHandled) continue;
+        bankProofHandled = true;
+      }
+      const label = bankProofCodes.includes(cat.code) ? "Bank proof or cancelled cheque" : cat.name;
+      const matches = docFor(codes);
+      if (matches.length === 0) issues.push({ section: "documents", field: cat.code, message: `${label} is required.` });
+      else if (!matches.some((d) => d.verification_status === "verified")) {
+        issues.push({ section: "documents", field: cat.code, message: `${label} must be verified.` });
+      }
+    }
+    if (docs.some((d) => d.verification_status === "rejected")) {
+      issues.push({ section: "documents", message: "Replace the rejected document(s)." });
+    }
+    if (employmentType !== "internship" && !draft.panMasked) {
+      issues.push({ section: "identity", field: "panNumber", message: "PAN number is required." });
+    }
+
+    const banks = (details.bankAccounts as unknown as Array<Record<string, unknown>>).filter((b) => b.is_active !== false);
+    if (banks.length === 0) issues.push({ section: "banking", message: "Add the salary bank account." });
+    else if (!banks.some((b) => b.verification_status === "verified")) issues.push({ section: "banking", message: "Verify the salary bank account." });
+
+    const comp = draft.compensation as OnboardingCompensationDraft | undefined;
+    if (!comp || comp.status !== "approved") issues.push({ section: "salary", message: "Salary structure must be approved by an Admin." });
+
+    return { ready: issues.length === 0, issues, details };
+  }
+
+  /**
+   * Complete Onboarding: enforces every final requirement on the server. Admins (employee:activate)
+   * then provision the account; HR moves the record to "ready for activation" for an Admin.
+   */
+  static async completeOnboarding(
+    ctx: ServiceContext,
+    onboardingId: string,
+    input: { provisionAccount: boolean }
+  ) {
+    requirePermission(ctx.actor, "onboarding:manage");
+    assertValidUuid(onboardingId, "onboarding");
+    const evaluation = await HrOnboardingService.evaluateCompletion(ctx, onboardingId);
+    if (!evaluation.ready) {
+      return { completed: false as const, issues: evaluation.issues };
+    }
+    const record = evaluation.details.record;
+    const draft = (record.draft_payload ?? {}) as OnboardingFormPayload;
+    if (input.provisionAccount && canPerform(ctx.actor, "employee:activate")) {
+      const activated = await HrOnboardingService.activateEmployeeFromOnboarding(ctx, onboardingId, {
+        workEmail: String(record.work_email ?? draft.workEmail ?? ""),
+        role: (draft.targetRole || record.target_role || "sdr") as AppRole,
+        teamId: draft.teamId || null,
+        reportingManagerId: draft.reportingManagerId || null,
+        joiningDate: draft.joiningDate || undefined
+      });
+      return { completed: true as const, activated: true, employeeId: String((activated.profile as { id: string }).id), temporaryPassword: activated.temporaryPassword };
+    }
+    const upd = await ctx.db
+      .from("employee_onboarding")
+      .update({ status: "ready_for_activation", completion_percent: 100, approved_by: ctx.actor.userId, approved_at: new Date().toISOString() })
+      .eq("id", onboardingId);
+    if (upd.error) throw new AppError("UPDATE_FAILED", "Unable to mark onboarding ready for activation.", 500);
+    await AuditService.record(ctx, {
+      action: "hr.onboarding_ready_for_activation",
+      entityType: "employee_onboarding",
+      entityId: onboardingId
+    });
+    return { completed: true as const, activated: false };
+  }
+
   static async listOnboarding(ctx: ServiceContext, filters: { status?: string } = {}) {
     requirePermission(ctx.actor, "onboarding:read");
     let query = ctx.db
@@ -360,7 +769,8 @@ export class HrOnboardingService {
       query = query.eq("status", filters.status);
     }
     const res = await query;
-    return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load onboarding records");
+    const rows = unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load onboarding records");
+    return (rows as Array<Record<string, unknown>>).map((r) => redactOnboardingRecord(r));
   }
 
   static async saveOnboardingDraft(
@@ -382,6 +792,8 @@ export class HrOnboardingService {
       currentStep?: number;
       draftPayload?: Record<string, unknown>;
       notes?: string | null;
+      /** When true the stored draft payload is replaced instead of merged (single-page form). */
+      replaceDraftPayload?: boolean;
     }
   ) {
     requirePermission(ctx.actor, "onboarding:manage");
@@ -423,7 +835,19 @@ export class HrOnboardingService {
         ctx.db.from("employee_bank_accounts").select("verification_status, proof_file_id").eq("onboarding_id", input.id).eq("is_active", true)
       ]);
 
-      const mergedDraft = { ...(before.draft_payload as Record<string, unknown> | null ?? {}), ...payload };
+      const mergedDraft: Record<string, unknown> = input.replaceDraftPayload
+        ? { ...payload }
+        : { ...(before.draft_payload as Record<string, unknown> | null ?? {}), ...payload };
+      // Never keep raw sensitive identifiers in the JSON draft (legacy drafts stored them).
+      delete mergedDraft.bankAccountNumber;
+      if (typeof mergedDraft.panNumber === "string" && mergedDraft.panNumber.trim()) {
+        const pan = mergedDraft.panNumber.trim().toUpperCase();
+        if (PAN_PATTERN.test(pan)) {
+          mergedDraft.panEncrypted = encryptSensitiveValue(pan);
+          mergedDraft.panMasked = maskPanNumber(pan);
+        }
+      }
+      delete mergedDraft.panNumber;
       const dynamicSummary = computeOnboardingProgressSummary({
         record: {
           ...before,
@@ -466,7 +890,7 @@ export class HrOnboardingService {
         .eq("id", input.id)
         .select("*")
         .single();
-      const updated = unwrapSupabaseError(res, "Unable to save onboarding draft");
+      const updated = redactOnboardingRecord(unwrapSupabaseError(res, "Unable to save onboarding draft"));
       await AuditService.record(ctx, {
         action: "hr.onboarding_draft_saved",
         entityType: "employee_onboarding",
@@ -476,6 +900,14 @@ export class HrOnboardingService {
       return updated;
     }
 
+    const insertDraft: Record<string, unknown> = { ...payload };
+    delete insertDraft.bankAccountNumber;
+    if (typeof insertDraft.panNumber === "string" && PAN_PATTERN.test(insertDraft.panNumber.trim().toUpperCase())) {
+      const pan = insertDraft.panNumber.trim().toUpperCase();
+      insertDraft.panEncrypted = encryptSensitiveValue(pan);
+      insertDraft.panMasked = maskPanNumber(pan);
+    }
+    delete insertDraft.panNumber;
     const res = await ctx.db
       .from("employee_onboarding")
       .insert({
@@ -493,14 +925,14 @@ export class HrOnboardingService {
         status: input.status && input.status !== "completed" ? input.status : "draft",
         current_step: step,
         completion_percent: completion,
-        draft_payload: payload,
+        draft_payload: insertDraft,
         assigned_hr_id: ctx.actor.userId,
         notes: input.notes ?? null,
         created_by: ctx.actor.userId
       })
       .select("*")
       .single();
-    const created = unwrapSupabaseError<Record<string, unknown>>(res, "Unable to create onboarding record");
+    const created = redactOnboardingRecord(unwrapSupabaseError<Record<string, unknown>>(res, "Unable to create onboarding record"));
     await AuditService.record(ctx, {
       action: "hr.onboarding_created",
       entityType: "employee_onboarding",
@@ -566,18 +998,33 @@ export class HrOnboardingService {
     // Store private KYC/banking metadata cleanly (masked/last4 only; no raw Aadhaar)
     const rawAcc = typeof draft.bankAccountNumber === "string" ? draft.bankAccountNumber.replace(/\D/g, "") : "";
     const rawAadhaar = typeof draft.aadhaarLast4 === "string" ? draft.aadhaarLast4.replace(/\D/g, "").slice(-4) : "";
-    const panUpper = typeof draft.panNumber === "string" ? draft.panNumber.trim().toUpperCase() || null : null;
+    const panUpper =
+      (typeof draft.panEncrypted === "string" ? decryptSensitiveValue(draft.panEncrypted) : null) ||
+      (typeof draft.panNumber === "string" ? draft.panNumber.trim().toUpperCase() || null : null);
+    const addr = (a: unknown) => {
+      if (typeof a === "string") return a.trim() || null;
+      if (!a || typeof a !== "object") return null;
+      const o = a as Record<string, unknown>;
+      const parts = [o.line1, o.line2, o.city, o.district, o.state, o.postalCode, o.country]
+        .map((x) => (typeof x === "string" ? x.trim() : ""))
+        .filter(Boolean);
+      return parts.length ? parts.join(", ") : null;
+    };
+    const cur = (draft.currentAddress && typeof draft.currentAddress === "object" ? draft.currentAddress : {}) as Record<string, unknown>;
+    const pick = (v: unknown) => (typeof v === "string" ? v.trim() || null : null);
     await dbClient.from("employee_private").upsert(
       {
         employee_id: userId,
         date_of_birth: typeof draft.dateOfBirth === "string" && /^\d{4}-\d{2}-\d{2}$/.test(draft.dateOfBirth) ? draft.dateOfBirth : null,
         personal_email: ob.personal_email ?? null,
         alternate_phone: typeof draft.alternatePhone === "string" ? draft.alternatePhone.trim() || null : null,
-        current_address: typeof draft.currentAddress === "string" ? draft.currentAddress.trim() || null : null,
-        permanent_address: typeof draft.permanentAddress === "string" ? draft.permanentAddress.trim() || null : null,
-        city: typeof draft.city === "string" ? draft.city.trim() || null : null,
-        state: typeof draft.state === "string" ? draft.state.trim() || null : null,
-        postal_code: typeof draft.postalCode === "string" ? draft.postalCode.trim() || null : null,
+        current_address: addr(draft.currentAddress),
+        permanent_address: addr(draft.permanentSameAsCurrent ? draft.currentAddress : draft.permanentAddress),
+        city: pick(cur.city) ?? pick(draft.city),
+        state: pick(cur.state) ?? pick(draft.state),
+        postal_code: pick(cur.postalCode) ?? pick(draft.postalCode),
+        country: pick(cur.country) ?? "India",
+        blood_group: pick(draft.bloodGroup),
         bank_name: typeof draft.bankName === "string" ? draft.bankName.trim() || null : null,
         bank_branch: typeof draft.bankBranch === "string" ? draft.bankBranch.trim() || null : null,
         account_holder_name: typeof draft.accountHolderName === "string" ? draft.accountHolderName.trim() || fullName : fullName,
@@ -661,6 +1108,54 @@ export class HrOnboardingService {
       afterData: { onboarding_id: onboardingId, email, role: input.role, employee_code: (profile as { employee_code?: string }).employee_code }
     });
 
+    // Profile extras captured on the onboarding form: photograph, probation end date.
+    const photoDoc = await dbClient
+      .from("employee_documents")
+      .select("file_id")
+      .eq("onboarding_id", onboardingId)
+      .eq("category_code", "photograph")
+      .is("archived_at", null)
+      .not("file_id", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const profilePatch: Record<string, unknown> = {};
+    if (photoDoc.data?.file_id) profilePatch.avatar_file_id = photoDoc.data.file_id;
+    if (typeof draft.probationEndDate === "string" && isValidCalendarDate(draft.probationEndDate)) profilePatch.probation_end_date = draft.probationEndDate;
+    if (Object.keys(profilePatch).length > 0) {
+      await dbClient.from("profiles").update(profilePatch).eq("id", userId);
+    }
+
+    // Approved onboarding salary becomes the active payroll compensation (no re-entry in Payroll).
+    const comp = draft.compensation as OnboardingCompensationDraft | undefined;
+    if (comp?.status === "approved" && comp.effectiveFrom && (comp.components ?? []).length > 0) {
+      const totals = calculateCompensation(comp.components ?? []);
+      // Payroll sums every breakdown row as a monthly earning, so only monthly earnings go here.
+      // Deductions are applied by payroll from enabled statutory rules and per-period adjustments;
+      // the full structure (incl. annual items and employer contributions) stays on the onboarding record.
+      const breakdown = (comp.components ?? [])
+        .filter((c) => c.type === "earning" && c.frequency === "monthly")
+        .map((c) => ({ code: c.code, name: c.name, type: "earning", monthlyPaise: rupeesToPaise(c.amount) }));
+      await dbClient.from("employee_compensation").update({ is_active: false, effective_to: comp.effectiveFrom }).eq("employee_id", userId).eq("is_active", true);
+      const compIns = await dbClient.from("employee_compensation").insert({
+        employee_id: userId,
+        structure_id: null,
+        annual_ctc_paise: totals.annualCtcPaise,
+        monthly_gross_paise: totals.monthlyGrossPaise,
+        components_breakdown: breakdown,
+        effective_from: comp.effectiveFrom,
+        is_active: true,
+        revision_reason: "Initial compensation approved during onboarding",
+        approved_by: comp.approvedBy ?? null,
+        approved_at: comp.approvedAt ?? null,
+        created_by: ctx.actor.userId
+      });
+      if (!compIns.error) {
+        await dbClient.from("employee_private").update({ salary_ctc_paise: totals.annualCtcPaise }).eq("employee_id", userId);
+        await dbClient.from("joining_checklists").update({ is_completed: true, completed_by: ctx.actor.userId, completed_at: new Date().toISOString() }).eq("employee_id", userId).eq("item_key", "salary_approved");
+      }
+    }
+
     await LeavePolicyService.ensureAndGetBalances(ctx, userId, new Date().getUTCFullYear()).catch(() => undefined);
 
     return { profile, temporaryPassword, onboardingId };
@@ -694,14 +1189,18 @@ export class HrOnboardingService {
     requirePermission(ctx.actor, "onboarding:read");
     assertValidUuid(onboardingId, "onboarding");
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
-    const obRes = await dbClient.from("employee_onboarding").select("*").eq("id", onboardingId).single();
+    const obRes = await dbClient
+      .from("employee_onboarding")
+      .select("*, employee:profiles!employee_onboarding_employee_id_fkey(id, employee_code, full_name, employment_status)")
+      .eq("id", onboardingId)
+      .single();
     const record = unwrapSupabaseError<Record<string, unknown>>(obRes, "Onboarding record not found");
 
     const [eduRes, expRes, certRes, docRes, bankAccounts] = await Promise.all([
       dbClient.from("employee_education").select("*").eq("onboarding_id", onboardingId).order("completion_year", { ascending: false }),
       dbClient.from("employee_experience").select("*").eq("onboarding_id", onboardingId).order("start_date", { ascending: false }),
       dbClient.from("employee_certifications").select("*").eq("onboarding_id", onboardingId).order("created_at", { ascending: false }),
-      dbClient.from("employee_documents").select("*").eq("onboarding_id", onboardingId).is("archived_at", null).order("created_at", { ascending: false }),
+      dbClient.from("employee_documents").select("*").eq("onboarding_id", onboardingId).is("archived_at", null).eq("is_current_version", true).order("created_at", { ascending: false }),
       EmployeeBankingService.listBankAccounts(ctx, { onboardingId, includeInactive: true }).catch(() => [])
     ]);
 
@@ -709,6 +1208,18 @@ export class HrOnboardingService {
     const experience = expRes.data ?? [];
     const certifications = certRes.data ?? [];
     const documents = (docRes.data ?? []) as Array<Record<string, unknown>>;
+    // Resolve uploader / verifier names for display (ids only are stored on the rows).
+    const personIds = Array.from(
+      new Set(documents.flatMap((d) => [d.created_by, d.verified_by]).filter((x): x is string => typeof x === "string"))
+    );
+    if (personIds.length > 0) {
+      const people = await dbClient.from("profiles").select("id, full_name").in("id", personIds);
+      const nameById = new Map(((people.data ?? []) as Array<{ id: string; full_name: string }>).map((p) => [p.id, p.full_name]));
+      for (const d of documents) {
+        d.uploaded_by_name = nameById.get(String(d.created_by)) ?? null;
+        d.verified_by_name = d.verified_by ? nameById.get(String(d.verified_by)) ?? null : null;
+      }
+    }
     const progress = computeOnboardingProgressSummary({
       record,
       educationCount: education.length,
@@ -717,7 +1228,7 @@ export class HrOnboardingService {
       bankAccounts: bankAccounts as unknown as Array<Record<string, unknown>>
     });
 
-    return { record, education, experience, certifications, documents, bankAccounts, progress };
+    return { record: redactOnboardingRecord(record), education, experience, certifications, documents, bankAccounts, progress };
   }
 
   static async deleteOnboardingDraft(ctx: ServiceContext, onboardingId: string, reason: string) {
@@ -799,6 +1310,8 @@ export class HrOnboardingService {
     if (!input.employeeId && !input.onboardingId) {
       throw new AppError("VALIDATION_ERROR", "Employee or onboarding record is required.", 400);
     }
+    validateEducationInput(input, false);
+    await assertAttachableFile(ctx, input.certificateFileId, [input.onboardingId, input.employeeId]);
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
     const res = await dbClient
       .from("employee_education")
@@ -843,6 +1356,11 @@ export class HrOnboardingService {
     const before = unwrapSupabaseError<Record<string, unknown>>(beforeRes, "Education record not found");
     const isSelf = before.employee_id === ctx.actor.userId;
     if (!isSelf) requirePermission(ctx.actor, "onboarding:manage");
+    validateEducationInput(input, true);
+    const replacingCert = input.certificateFileId !== undefined && input.certificateFileId !== before.certificate_file_id;
+    if (replacingCert) {
+      await assertAttachableFile(ctx, input.certificateFileId, [before.onboarding_id as string | null, before.employee_id as string | null]);
+    }
 
     const upd = await dbClient
       .from("employee_education")
@@ -858,12 +1376,18 @@ export class HrOnboardingService {
         certificate_file_id: input.certificateFileId !== undefined ? input.certificateFileId : before.certificate_file_id,
         ...(input.verificationStatus && (ctx.actor.role === "admin" || ctx.actor.role === "hr")
           ? { verification_status: input.verificationStatus }
-          : {})
+          : replacingCert
+            ? { verification_status: "pending" }
+            : {})
       })
       .eq("id", educationId)
       .select("*")
       .single();
-    return unwrapSupabaseError(upd, "Unable to update education record");
+    const updated = unwrapSupabaseError(upd, "Unable to update education record");
+    if (replacingCert && typeof before.certificate_file_id === "string" && before.certificate_file_id) {
+      await FileService.deleteFile(ctx, before.certificate_file_id, "Education certificate replaced").catch(() => undefined);
+    }
+    return updated;
   }
 
   static async deleteEducation(ctx: ServiceContext, educationId: string) {
@@ -898,6 +1422,12 @@ export class HrOnboardingService {
   ) {
     const isSelf = input.employeeId && input.employeeId === ctx.actor.userId;
     if (!isSelf) requirePermission(ctx.actor, "onboarding:manage");
+    if (!input.employeeId && !input.onboardingId) {
+      throw new AppError("VALIDATION_ERROR", "Employee or onboarding record is required.", 400);
+    }
+    validateExperienceInput(input, false);
+    await assertAttachableFile(ctx, input.experienceLetterFileId, [input.onboardingId, input.employeeId]);
+    await assertAttachableFile(ctx, input.relievingLetterFileId, [input.onboardingId, input.employeeId]);
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
     const res = await dbClient
       .from("employee_experience")
@@ -927,6 +1457,8 @@ export class HrOnboardingService {
       startDate?: string;
       endDate?: string | null;
       responsibilities?: string | null;
+      experienceLetterFileId?: string | null;
+      relievingLetterFileId?: string | null;
       verificationStatus?: "pending" | "verified" | "rejected";
     }
   ) {
@@ -936,6 +1468,28 @@ export class HrOnboardingService {
     const before = unwrapSupabaseError<Record<string, unknown>>(beforeRes, "Experience record not found");
     const isSelf = before.employee_id === ctx.actor.userId;
     if (!isSelf) requirePermission(ctx.actor, "onboarding:manage");
+    validateExperienceInput(
+      {
+        ...input,
+        startDate: input.startDate ?? String(before.start_date),
+        endDate: input.endDate !== undefined ? input.endDate : (before.end_date as string | null)
+      },
+      true
+    );
+    const owners = [before.onboarding_id as string | null, before.employee_id as string | null];
+    const replacedFiles: string[] = [];
+    const fileChanges: Record<string, unknown> = {};
+    for (const [key, column] of [
+      ["experienceLetterFileId", "experience_letter_file_id"],
+      ["relievingLetterFileId", "relieving_letter_file_id"]
+    ] as const) {
+      const next = input[key];
+      if (next !== undefined && next !== before[column]) {
+        await assertAttachableFile(ctx, next, owners);
+        fileChanges[column] = next;
+        if (typeof before[column] === "string" && before[column]) replacedFiles.push(String(before[column]));
+      }
+    }
 
     const upd = await dbClient
       .from("employee_experience")
@@ -945,14 +1499,21 @@ export class HrOnboardingService {
         start_date: input.startDate || before.start_date,
         end_date: input.endDate !== undefined ? input.endDate || null : before.end_date,
         responsibilities: input.responsibilities !== undefined ? input.responsibilities?.trim() || null : before.responsibilities,
+        ...fileChanges,
         ...(input.verificationStatus && (ctx.actor.role === "admin" || ctx.actor.role === "hr")
           ? { verification_status: input.verificationStatus }
-          : {})
+          : Object.keys(fileChanges).length > 0
+            ? { verification_status: "pending" }
+            : {})
       })
       .eq("id", experienceId)
       .select("*")
       .single();
-    return unwrapSupabaseError(upd, "Unable to update experience record");
+    const updated = unwrapSupabaseError(upd, "Unable to update experience record");
+    for (const fid of replacedFiles) {
+      await FileService.deleteFile(ctx, fid, "Experience document replaced").catch(() => undefined);
+    }
+    return updated;
   }
 
   static async deleteExperience(ctx: ServiceContext, experienceId: string) {
