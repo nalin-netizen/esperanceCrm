@@ -46,7 +46,7 @@ export function isTransientAuthError(err: { name?: string; status?: number }): b
 }
 
 const PROFILE_ACTOR_COLUMNS =
-  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, must_change_password, permission_revision";
+  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, account_status, archived_at, must_change_password, permission_revision";
 
 export class AuthService {
   static async resolveActorFromToken(accessToken: string): Promise<ActorContext> {
@@ -71,6 +71,8 @@ export class AuthService {
           | "team_id"
           | "reporting_manager_id"
           | "employment_status"
+          | "account_status"
+          | "archived_at"
           | "must_change_password"
           | "permission_revision"
         >>();
@@ -103,7 +105,16 @@ export class AuthService {
       throw new AppError("PROFILE_NOT_FOUND", "Employee profile does not exist for this account.", 403);
     }
 
-    if (profile.employment_status === "exited" || profile.employment_status === "inactive") {
+    if (
+      profile.employment_status === "exited" ||
+      profile.employment_status === "inactive" ||
+      profile.employment_status === "invited" ||
+      Boolean(profile.archived_at) ||
+      profile.account_status === "disabled" ||
+      profile.account_status === "suspended" ||
+      profile.account_status === "revoked" ||
+      profile.account_status === "not_created"
+    ) {
       throw new AppError(
         "ACCOUNT_DISABLED",
         "Your employee account has been deactivated. Contact your administrator.",
@@ -122,6 +133,7 @@ export class AuthService {
       teamId: profile.team_id,
       reportingManagerId: profile.reporting_manager_id,
       employmentStatus: profile.employment_status,
+      accountStatus: profile.account_status ?? "active",
       mustChangePassword: Boolean(profile.must_change_password),
       permissionRevision: Number(profile.permission_revision ?? 1),
       effectivePermissions
@@ -178,6 +190,7 @@ export class AuthService {
       .from("profiles")
       .update({
         must_change_password: false,
+        account_status: "active",
         password_changed_at: nowIso
       })
       .eq("id", actor.userId);

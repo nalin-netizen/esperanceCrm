@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { canPerform, HRService, type CandidateStage } from "@esperance/ba";
+import { canPerform, HrOnboardingService, HRService, type CandidateStage } from "@esperance/ba";
 import { requireServiceContext } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { RecruitmentBoardView } from "@/features/hr/hr-views";
@@ -28,7 +28,7 @@ export default async function HRPage({
   const interviewWhen = firstParam(params.iwhen) === "past" ? "past" : "upcoming";
   const canManage = canPerform(ctx.actor, "hiring:manage");
 
-  const [openings, board, tablePage, interviews] = await Promise.all([
+  const [openings, board, tablePage, interviews, departments] = await Promise.all([
     HRService.listJobOpenings(ctx),
     view === "kanban" && !archivedOnly ? HRService.getCandidateBoard(ctx, BOARD_PER_STAGE) : Promise.resolve(null),
     view === "table" || archivedOnly
@@ -38,13 +38,15 @@ export default async function HRPage({
       when: interviewWhen,
       page: parsePageParam(params.ipage),
       pageSize: parsePageSizeParam(params.ipsize)
-    })
+    }),
+    HrOnboardingService.listDepartments(ctx).catch(() => [])
   ]);
 
   return (
     <RecruitmentBoardView
       view={archivedOnly ? "table" : view}
       openings={openings}
+      departments={departments as Array<{ id: string; name: string }>}
       board={board}
       tablePage={tablePage}
       stageFilter={stage ?? "all"}

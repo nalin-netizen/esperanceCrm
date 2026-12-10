@@ -12,6 +12,7 @@ import {
   type AccessScope,
   type AppRole,
   type CandidateStage,
+  type EmployeeAccountStatus,
   type EmploymentStatus,
   type PermissionOverrideMode
 } from "@esperance/ba";
@@ -124,6 +125,73 @@ export async function setEmploymentStatusAction(userId: string, status: Employme
     const res = await UserService.setEmploymentStatus(ctx, userId, status, reason);
     revalidatePath("/employees");
     revalidatePath("/employees/[id]", "page");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function adminChangeEmailAction(userId: string, payload: { email: string; reason: string }) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.changeEmployeeEmail(ctx, userId, payload);
+    revalidatePath("/employees");
+    revalidatePath("/employees/[id]", "page");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function setAccountStatusAction(userId: string, accountStatus: EmployeeAccountStatus, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.setAccountStatus(ctx, userId, accountStatus, reason);
+    revalidatePath("/employees");
+    revalidatePath("/employees/[id]", "page");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function archiveEmployeeAction(userId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.archiveEmployee(ctx, userId, { reason });
+    revalidatePath("/employees");
+    revalidatePath("/employees/[id]", "page");
+    revalidatePath("/teams");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function restoreEmployeeAction(userId: string, reason: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.restoreEmployee(ctx, userId, { reason });
+    revalidatePath("/employees");
+    revalidatePath("/employees/[id]", "page");
+    revalidatePath("/teams");
+    revalidateDashboards();
+    return res;
+  });
+}
+
+export async function inspectEmployeeDeleteEligibilityAction(userId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return UserService.inspectEmployeeDeletionEligibility(ctx, userId);
+  });
+}
+
+export async function deleteEmployeeAction(
+  userId: string,
+  payload: { reason: string; confirmEmployeeCode: string }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await UserService.deleteEmployee(ctx, userId, payload);
+    revalidatePath("/employees");
+    revalidatePath("/teams");
     revalidateDashboards();
     return res;
   });

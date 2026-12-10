@@ -585,7 +585,22 @@ const devTables: Record<string, Row[]> = (devGlobals.__eosDevTables ??= {
   work_arrangements: [],
   leave_requests: [],
   attendance_corrections: [],
-  employee_status_state: []
+  employee_status_state: [],
+  departments: [
+    { id: "d1000000-0000-4000-8000-000000000001", name: "Executive & Administration", code: "EXEC", is_active: true },
+    { id: "d1000000-0000-4000-8000-000000000002", name: "Sales & Business Development", code: "SALES", is_active: true },
+    { id: "d1000000-0000-4000-8000-000000000003", name: "Client Operations & Delivery", code: "OPS", is_active: true },
+    { id: "d1000000-0000-4000-8000-000000000004", name: "Human Resources", code: "HR", is_active: true }
+  ],
+  designations: [
+    { id: "d2000000-0000-4000-8000-000000000001", name: "Platform Administrator", code: "DES-ADMIN", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000002", name: "Operations Manager", code: "DES-OPSMGR", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000003", name: "Sales Team Manager", code: "DES-MGR", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000004", name: "HR Manager", code: "DES-HRMGR", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000005", name: "Senior SDR", code: "DES-SRSDR", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000006", name: "Business Development Manager", code: "DES-BDM", is_active: true },
+    { id: "d2000000-0000-4000-8000-000000000007", name: "Account Executive", code: "DES-AE", is_active: true }
+  ]
 });
 
 // Mirrors the kpi_definitions rows that migrations 0003/0019 seed in Supabase,
@@ -625,7 +640,18 @@ export function authenticateLocalDevUser(email: string, password: string): {
   if (!profile) return null;
 
   const status = String(profile.employment_status) as EmploymentStatus;
-  if (BANNED_DEV_USERS.has(String(profile.id)) || status === "inactive" || status === "exited") {
+  const acctStatus = String(profile.account_status ?? "active");
+  const isBlocked =
+    BANNED_DEV_USERS.has(String(profile.id)) ||
+    Boolean(profile.archived_at) ||
+    status === "inactive" ||
+    status === "exited" ||
+    status === "invited" ||
+    acctStatus === "disabled" ||
+    acctStatus === "suspended" ||
+    acctStatus === "revoked" ||
+    acctStatus === "not_created";
+  if (isBlocked) {
     return {
       actor: {
         userId: String(profile.id), employeeCode: profile.employee_code ? String(profile.employee_code) : null,
@@ -635,6 +661,7 @@ export function authenticateLocalDevUser(email: string, password: string): {
         teamId: (profile.team_id as string | null) ?? null,
         reportingManagerId: (profile.reporting_manager_id as string | null) ?? null,
         employmentStatus: status,
+        accountStatus: acctStatus as never,
         mustChangePassword: Boolean(profile.must_change_password)
       },
       errorCode: "ACCOUNT_DISABLED"
@@ -650,6 +677,7 @@ export function authenticateLocalDevUser(email: string, password: string): {
       teamId: (profile.team_id as string | null) ?? null,
       reportingManagerId: (profile.reporting_manager_id as string | null) ?? null,
       employmentStatus: status,
+      accountStatus: acctStatus as never,
       mustChangePassword: Boolean(profile.must_change_password)
     }
   };
@@ -703,6 +731,18 @@ export function setLocalDevUserPassword(
   prof.updated_at = nowIso();
 }
 
+export function renameLocalDevUserEmail(oldEmail: string, newEmail: string): void {
+  assertDevModeAllowed();
+  const prev = oldEmail.trim().toLowerCase();
+  const next = newEmail.trim().toLowerCase();
+  if (prev === next) return;
+  const pw = DEFAULT_DEV_PASSWORDS.get(prev);
+  if (pw) {
+    DEFAULT_DEV_PASSWORDS.delete(prev);
+    DEFAULT_DEV_PASSWORDS.set(next, pw);
+  }
+}
+
 export function setLocalDevUserBanned(userId: string, banned: boolean): void {
   assertDevModeAllowed();
   if (banned) BANNED_DEV_USERS.add(userId);
@@ -720,7 +760,19 @@ export function resolveLocalDevActorFromCookie(cookieVal: string | undefined): A
   const profile = devTables.profiles?.find((p) => p.id === userId);
   if (!profile) return null;
   const status = String(profile.employment_status) as EmploymentStatus;
-  if (status === "inactive" || status === "exited") return null;
+  const acctStatus = String(profile.account_status ?? "active");
+  if (
+    Boolean(profile.archived_at) ||
+    status === "inactive" ||
+    status === "exited" ||
+    status === "invited" ||
+    acctStatus === "disabled" ||
+    acctStatus === "suspended" ||
+    acctStatus === "revoked" ||
+    acctStatus === "not_created"
+  ) {
+    return null;
+  }
 
   return {
     userId: String(profile.id), employeeCode: profile.employee_code ? String(profile.employee_code) : null,
@@ -730,6 +782,7 @@ export function resolveLocalDevActorFromCookie(cookieVal: string | undefined): A
     teamId: (profile.team_id as string | null) ?? null,
     reportingManagerId: (profile.reporting_manager_id as string | null) ?? null,
     employmentStatus: status,
+    accountStatus: acctStatus as never,
     mustChangePassword: Boolean(profile.must_change_password)
   };
 }
@@ -954,6 +1007,17 @@ export function createLocalDevSupabaseShim(): SupabaseClient {
       },
       eq: (col: string, val: unknown) => {
         filters.push((r) => getVal(r, col) === val);
+        return builder;
+      },
+      ilike: (col: string, pattern: string) => {
+        const needle = pattern.replace(/%/g, "").toLowerCase();
+        filters.push((r) => {
+          const raw = String(getVal(r, col) ?? "").toLowerCase();
+          if (pattern.startsWith("%") && pattern.endsWith("%")) return raw.includes(needle);
+          if (pattern.startsWith("%")) return raw.endsWith(needle);
+          if (pattern.endsWith("%")) return raw.startsWith(needle);
+          return raw === needle;
+        });
         return builder;
       },
       neq: (col: string, val: unknown) => {

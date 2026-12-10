@@ -4,15 +4,19 @@ import {
   createServiceRoleSupabaseClient,
   deleteLocalDevAuthAccount,
   isSupabaseConfigured,
+  renameLocalDevUserEmail,
   setLocalDevUserBanned,
   setLocalDevUserPassword
 } from "@ba/integrations";
-import type { AppRole, EmploymentStatus, PaginatedResult } from "@ba/types";
-import { AppError, cachedRefValue, generateTemporaryPassword, invalidateRefCache, normalizePhone, sanitizePostgrestSearch } from "@ba/utils";
+import type { AppRole, EmployeeAccountStatus, EmploymentStatus, PaginatedResult } from "@ba/types";
+import { AppError, cachedRefValue, generateTemporaryPassword, invalidateRefCache, normalizeEmail, normalizePhone, sanitizePostgrestSearch } from "@ba/utils";
 import {
+  adminChangeEmailSchema,
   adminCreateEmployeeSchema,
   adminEditEmployeeSchema,
+  archiveEmployeeSchema,
   createTeamSchema,
+  deleteEmployeeSchema,
   setEmploymentStatusSchema,
   updateRoleAndTeamSchema,
   updateTeamSchema
@@ -21,18 +25,63 @@ import { AuditService } from "./audit.service";
 import { AttendanceService } from "./attendance.service";
 import { assertValidOptionalUuid, assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
 
+export type EmployeeListRow = {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  designation: string | null;
+  department: string | null;
+  department_id: string | null;
+  role: AppRole;
+  team_id: string | null;
+  reporting_manager_id: string | null;
+  employment_status: EmploymentStatus;
+  account_status: EmployeeAccountStatus;
+  joining_date: string | null;
+  exit_date: string | null;
+  avatar_file_id: string | null;
+  must_change_password: boolean;
+  archived_at: string | null;
+  archive_reason: string | null;
+  created_at: string;
+}
+
+export interface EmployeeDeleteDependency {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface EmployeeDeleteEligibility {
+  eligible: boolean;
+  reason: string | null;
+  dependencies: EmployeeDeleteDependency[];
+}
+
+const EMPLOYEE_DIRECTORY_COLUMNS =
+  "id, employee_code, full_name, email, phone, designation, department, department_id, role, team_id, reporting_manager_id, employment_status, account_status, joining_date, exit_date, avatar_file_id, must_change_password, archived_at, archive_reason, created_at";
+
 export class UserService {
   static async listEmployees(
     ctx: ServiceContext,
-    filters: { role?: AppRole; teamId?: string; status?: EmploymentStatus; search?: string } = {}
+    filters: {
+      role?: AppRole;
+      teamId?: string;
+      status?: EmploymentStatus;
+      accountStatus?: EmployeeAccountStatus;
+      department?: string;
+      archivedOnly?: boolean;
+      includeArchived?: boolean;
+      search?: string;
+    } = {}
   ) {
     const scope = requirePermission(ctx.actor, "employee:read_directory");
     assertValidOptionalUuid(filters.teamId, "team");
     let query = ctx.db
       .from("profiles")
-      .select(
-        "id, employee_code, full_name, email, phone, designation, department, role, team_id, reporting_manager_id, employment_status, joining_date, exit_date, must_change_password, created_at"
-      )
+      .select(EMPLOYEE_DIRECTORY_COLUMNS)
       .order("full_name", { ascending: true });
 
     if (scope === "team" && ctx.actor.teamId) {
@@ -41,75 +90,59 @@ export class UserService {
       query = query.eq("id", ctx.actor.userId);
     }
 
+    if (filters.archivedOnly) query = query.not("archived_at", "is", null);
+    else if (!filters.includeArchived) query = query.is("archived_at", null);
+
     if (filters.role) query = query.eq("role", filters.role);
     if (filters.teamId) query = query.eq("team_id", filters.teamId);
     if (filters.status) query = query.eq("employment_status", filters.status);
+    if (filters.accountStatus) query = query.eq("account_status", filters.accountStatus);
+    if (filters.department) query = query.eq("department", filters.department);
     if (filters.search?.trim()) {
       const q = sanitizePostgrestSearch(filters.search);
       if (q) {
-        query = query.or(`full_name.ilike.%${q}%,email.ilike.%${q}%,employee_code.ilike.%${q}%`);
+        query = query.or(`full_name.ilike.%${q}%,email.ilike.%${q}%,employee_code.ilike.%${q}%,designation.ilike.%${q}%`);
       }
     }
 
     const res = await query;
-    return unwrapSupabaseError<
-      Array<{
-        id: string;
-        employee_code: string;
-        full_name: string;
-        email: string;
-        phone: string | null;
-        designation: string | null;
-        department: string | null;
-        role: AppRole;
-        team_id: string | null;
-        reporting_manager_id: string | null;
-        employment_status: EmploymentStatus;
-        joining_date: string | null;
-        exit_date: string | null;
-        must_change_password: boolean;
-        created_at: string;
-      }>
-    >({ data: (res.data as never) ?? [], error: res.error }, "Unable to load employees");
+    return unwrapSupabaseError<EmployeeListRow[]>(
+      { data: (res.data as never) ?? [], error: res.error },
+      "Unable to load employees"
+    );
   }
 
-  /** Server-paginated employee directory with search and status/role filters. */
+  /** Server-paginated employee directory with search, status/role/department/archive filters and sorting. */
   static async listEmployeesPage(
     ctx: ServiceContext,
-    filters: { role?: AppRole; teamId?: string; status?: EmploymentStatus; search?: string; page?: number; pageSize?: number } = {}
-  ): Promise<
-    PaginatedResult<{
-      id: string;
-      employee_code: string;
-      full_name: string;
-      email: string;
-      phone: string | null;
-      designation: string | null;
-      department: string | null;
-      role: AppRole;
-      team_id: string | null;
-      reporting_manager_id: string | null;
-      employment_status: EmploymentStatus;
-      joining_date: string | null;
-      exit_date: string | null;
-      must_change_password: boolean;
-      created_at: string;
-    }>
-  > {
+    filters: {
+      role?: AppRole;
+      teamId?: string;
+      status?: EmploymentStatus;
+      accountStatus?: EmployeeAccountStatus;
+      department?: string;
+      archivedOnly?: boolean;
+      includeArchived?: boolean;
+      sortBy?: "full_name" | "employee_code" | "joining_date" | "role" | "employment_status";
+      sortDir?: "asc" | "desc";
+      search?: string;
+      page?: number;
+      pageSize?: number;
+    } = {}
+  ): Promise<PaginatedResult<EmployeeListRow>> {
     const scope = requirePermission(ctx.actor, "employee:read_directory");
     assertValidOptionalUuid(filters.teamId, "team");
     const page = Math.max(1, filters.page ?? 1);
     const pageSize = Math.min(100, Math.max(1, filters.pageSize ?? 50));
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+    const sortColumn = filters.sortBy ?? "full_name";
+    const ascending = (filters.sortDir ?? "asc") === "asc";
 
     let query = ctx.db
       .from("profiles")
-      .select(
-        "id, employee_code, full_name, email, phone, designation, department, role, team_id, reporting_manager_id, employment_status, joining_date, exit_date, must_change_password, created_at",
-        { count: "exact" }
-      )
-      .order("full_name", { ascending: true })
+      .select(EMPLOYEE_DIRECTORY_COLUMNS, { count: "exact" })
+      .order(sortColumn, { ascending })
       .order("id", { ascending: true })
       .range(from, to);
 
@@ -119,36 +152,26 @@ export class UserService {
       query = query.eq("id", ctx.actor.userId);
     }
 
+    if (filters.archivedOnly) query = query.not("archived_at", "is", null);
+    else if (!filters.includeArchived) query = query.is("archived_at", null);
+
     if (filters.role) query = query.eq("role", filters.role);
     if (filters.teamId) query = query.eq("team_id", filters.teamId);
     if (filters.status) query = query.eq("employment_status", filters.status);
+    if (filters.accountStatus) query = query.eq("account_status", filters.accountStatus);
+    if (filters.department) query = query.eq("department", filters.department);
     if (filters.search?.trim()) {
       const q = sanitizePostgrestSearch(filters.search);
       if (q) {
-        query = query.or(`full_name.ilike.%${q}%,email.ilike.%${q}%,employee_code.ilike.%${q}%`);
+        query = query.or(`full_name.ilike.%${q}%,email.ilike.%${q}%,employee_code.ilike.%${q}%,designation.ilike.%${q}%`);
       }
     }
 
     const res = await query;
-    const items = unwrapSupabaseError<
-      Array<{
-        id: string;
-        employee_code: string;
-        full_name: string;
-        email: string;
-        phone: string | null;
-        designation: string | null;
-        department: string | null;
-        role: AppRole;
-        team_id: string | null;
-        reporting_manager_id: string | null;
-        employment_status: EmploymentStatus;
-        joining_date: string | null;
-        exit_date: string | null;
-        must_change_password: boolean;
-        created_at: string;
-      }>
-    >({ data: (res.data as never) ?? [], error: res.error }, "Unable to load employees");
+    const items = unwrapSupabaseError<EmployeeListRow[]>(
+      { data: (res.data as never) ?? [], error: res.error },
+      "Unable to load employees"
+    );
     const total = res.count ?? 0;
     return {
       items,
@@ -221,7 +244,7 @@ export class UserService {
     const res = await ctx.db
       .from("profiles")
       .select(
-        "id, employee_code, full_name, email, phone, designation, department, role, team_id, reporting_manager_id, employment_status, joining_date, exit_date, must_change_password, created_at, updated_at"
+        "id, employee_code, full_name, preferred_name, email, phone, designation, department, department_id, employment_type, work_location_base, probation_start_date, probation_end_date, confirmation_date, notice_period_days, role, team_id, reporting_manager_id, employment_status, account_status, joining_date, exit_date, avatar_file_id, must_change_password, password_changed_at, permission_revision, archived_at, archived_by, archive_reason, activated_at, deactivated_at, created_at, updated_at"
       )
       .eq("id", targetUserId)
       .single();
@@ -310,6 +333,18 @@ export class UserService {
     const reportingManagerId = input.reportingManagerId?.trim() || null;
     const employeeCode = input.employeeCode?.trim()?.toUpperCase() || null;
     const joiningDate = input.joiningDate?.trim() || new Date().toISOString().slice(0, 10);
+    const accountStatus: EmployeeAccountStatus =
+      input.employmentStatus === "inactive" ? "disabled" : "password_setup_required";
+
+    let matchedDepartmentId: string | null = null;
+    if (input.department?.trim()) {
+      const deptLookup = await ctx.db
+        .from("departments")
+        .select("id")
+        .ilike("name", input.department.trim())
+        .maybeSingle<{ id: string }>();
+      matchedDepartmentId = deptLookup.data?.id ?? null;
+    }
 
     if (!isSupabaseConfigured()) {
       if (process.env.NODE_ENV === "production") {
@@ -333,10 +368,12 @@ export class UserService {
         phone: normalizedPhone,
         designation: input.designation ?? null,
         department: input.department ?? null,
+        department_id: matchedDepartmentId,
         role: input.role,
         team_id: teamId,
         reporting_manager_id: reportingManagerId,
         employment_status: input.employmentStatus,
+        account_status: accountStatus,
         joining_date: joiningDate,
         must_change_password: true,
         activated_at: input.employmentStatus === "active" ? new Date().toISOString() : null,
@@ -367,6 +404,7 @@ export class UserService {
           department: input.department ?? null,
           team_id: teamId,
           employment_status: input.employmentStatus,
+          account_status: accountStatus,
           must_change_password: true
         }
       });
@@ -375,6 +413,11 @@ export class UserService {
     }
 
     const adminDb = createServiceRoleSupabaseClient();
+    const existingEmail = await adminDb.from("profiles").select("id").eq("email", email).maybeSingle();
+    if (existingEmail.data) {
+      throw new AppError("DUPLICATE_EMAIL", "An employee profile with this work email already exists.", 409);
+    }
+
     const { data: createdAuth, error: authErr } = await adminDb.auth.admin.createUser({
       email,
       password: temporaryPassword,
@@ -399,10 +442,12 @@ export class UserService {
       phone: normalizedPhone,
       designation: input.designation ?? null,
       department: input.department ?? null,
+      department_id: matchedDepartmentId,
       role: input.role,
       team_id: teamId,
       reporting_manager_id: reportingManagerId,
       employment_status: input.employmentStatus,
+      account_status: accountStatus,
       joining_date: joiningDate,
       must_change_password: true,
       activated_at: input.employmentStatus === "active" ? new Date().toISOString() : null,
@@ -435,6 +480,7 @@ export class UserService {
         department: input.department ?? null,
         team_id: teamId,
         employment_status: input.employmentStatus,
+        account_status: accountStatus,
         must_change_password: true
       }
     });
@@ -458,6 +504,20 @@ export class UserService {
     const beforeRes = await ctx.db.from("profiles").select("*").eq("id", targetUserId).single();
     const before = unwrapSupabaseError(beforeRes, "Employee not found");
 
+    let matchedDepartmentId: string | null | undefined = undefined;
+    if (input.department !== undefined) {
+      if (input.department?.trim()) {
+        const deptRes = await ctx.db
+          .from("departments")
+          .select("id")
+          .ilike("name", input.department.trim())
+          .maybeSingle<{ id: string }>();
+        matchedDepartmentId = deptRes.data?.id ?? null;
+      } else {
+        matchedDepartmentId = null;
+      }
+    }
+
     const res = await ctx.db
       .from("profiles")
       .update({
@@ -465,6 +525,7 @@ export class UserService {
         phone: normalizedPhone,
         designation: input.designation ?? null,
         department: input.department ?? null,
+        ...(matchedDepartmentId !== undefined ? { department_id: matchedDepartmentId } : {}),
         joining_date: input.joiningDate?.trim() || before.joining_date
       })
       .eq("id", targetUserId)
@@ -533,7 +594,7 @@ export class UserService {
 
       const { error: profErr } = await adminDb
         .from("profiles")
-        .update({ must_change_password: true })
+        .update({ must_change_password: true, account_status: "password_setup_required" })
         .eq("id", targetUserId);
       if (profErr) {
         throw new AppError("PROFILE_UPDATE_FAILED", "Unable to flag temporary password reset.", 500);
@@ -707,17 +768,25 @@ export class UserService {
       throw new AppError("INVALID_OPERATION", "You cannot deactivate your own active Admin account.", 400);
     }
 
-    const beforeRes = await ctx.db.from("profiles").select("employment_status").eq("id", targetUserId).single();
+    const beforeRes = await ctx.db
+      .from("profiles")
+      .select("employment_status, account_status, must_change_password")
+      .eq("id", targetUserId)
+      .single();
     const before = unwrapSupabaseError(beforeRes, "Employee not found");
 
     const patch: Record<string, unknown> = { employment_status: status };
     const isDeactivating = status === "inactive" || status === "exited";
     if (isDeactivating) {
       patch.deactivated_at = new Date().toISOString();
+      patch.account_status = "disabled";
       if (status === "exited") patch.exit_date = new Date().toISOString().slice(0, 10);
     } else if (status === "active") {
       patch.activated_at = new Date().toISOString();
       patch.deactivated_at = null;
+      patch.account_status = before.must_change_password ? "password_setup_required" : "active";
+    } else if (status === "on_notice") {
+      patch.account_status = before.must_change_password ? "password_setup_required" : "active";
     }
 
     const res = await ctx.db.from("profiles").update(patch).eq("id", targetUserId).select("*").single();
@@ -756,11 +825,479 @@ export class UserService {
       entityType: "profile",
       entityId: targetUserId,
       reason: parsed.data.reason,
-      beforeData: { employment_status: before.employment_status },
-      afterData: { employment_status: updated.employment_status }
+      beforeData: { employment_status: before.employment_status, account_status: before.account_status },
+      afterData: { employment_status: updated.employment_status, account_status: updated.account_status }
     });
 
     return updated;
+  }
+
+  /**
+   * Synchronized Admin email change across Supabase Auth & `profiles` with rollback on partial failure.
+   */
+  static async changeEmployeeEmail(ctx: ServiceContext, targetUserId: string, rawInput: unknown) {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+    const parsed = adminChangeEmailSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid email update payload.", 400);
+    }
+
+    const nextEmail = normalizeEmail(parsed.data.email);
+    if (!nextEmail) {
+      throw new AppError("VALIDATION_ERROR", "Provide a valid official email address.", 400);
+    }
+
+    const beforeRes = await ctx.db.from("profiles").select("id, email, account_status").eq("id", targetUserId).single();
+    const before = unwrapSupabaseError(beforeRes, "Employee not found");
+    if (String(before.email).toLowerCase() === nextEmail) {
+      return before;
+    }
+
+    const dupRes = await ctx.db.from("profiles").select("id").eq("email", nextEmail).neq("id", targetUserId).maybeSingle();
+    if (dupRes.data) {
+      throw new AppError("DUPLICATE_EMAIL", "Another employee already uses this email address.", 409);
+    }
+
+    const adminDb = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : null;
+    if (adminDb && before.account_status !== "not_created") {
+      const authUpd = await adminDb.auth.admin.updateUserById(targetUserId, {
+        email: nextEmail,
+        email_confirm: true
+      });
+      if (authUpd.error) {
+        throw new AppError("AUTH_EMAIL_UPDATE_FAILED", authUpd.error.message || "Unable to update authentication email.", 400);
+      }
+    }
+
+    const dbClient = adminDb ?? ctx.db;
+    const profRes = await dbClient
+      .from("profiles")
+      .update({ email: nextEmail })
+      .eq("id", targetUserId)
+      .select("*")
+      .single();
+
+    if (profRes.error || !profRes.data) {
+      if (adminDb && before.account_status !== "not_created") {
+        await adminDb.auth.admin
+          .updateUserById(targetUserId, { email: String(before.email), email_confirm: true })
+          .catch(() => undefined);
+      }
+      throw new AppError("PROFILE_EMAIL_UPDATE_FAILED", profRes.error?.message || "Failed to update profile email.", 500);
+    }
+
+    if (!isSupabaseConfigured()) {
+      renameLocalDevUserEmail(String(before.email), nextEmail);
+    }
+
+    await AuditService.record(ctx, {
+      action: "user.email_changed",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason: parsed.data.reason,
+      beforeData: { email: before.email },
+      afterData: { email: nextEmail }
+    });
+
+    return profRes.data;
+  }
+
+  /**
+   * Explicit Admin control over authentication account_status without erasing employment history.
+   */
+  static async setAccountStatus(
+    ctx: ServiceContext,
+    targetUserId: string,
+    accountStatus: EmployeeAccountStatus,
+    reason: string
+  ) {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+    if (!reason.trim() || reason.trim().length < 3) {
+      throw new AppError("VALIDATION_ERROR", "Audit reason is required (min 3 characters).", 400);
+    }
+    if (targetUserId === ctx.actor.userId && (accountStatus === "suspended" || accountStatus === "disabled" || accountStatus === "revoked")) {
+      throw new AppError("INVALID_OPERATION", "You cannot lock your own active Admin account.", 400);
+    }
+
+    const beforeRes = await ctx.db
+      .from("profiles")
+      .select("id, role, employment_status, account_status, must_change_password, archived_at")
+      .eq("id", targetUserId)
+      .single();
+    const before = unwrapSupabaseError(beforeRes, "Employee not found");
+    if (before.archived_at && (accountStatus === "active" || accountStatus === "password_setup_required")) {
+      throw new AppError("INVALID_OPERATION", "Restore the archived employee record before activating login access.", 400);
+    }
+
+    const isBlocking = accountStatus === "suspended" || accountStatus === "disabled" || accountStatus === "revoked";
+    const resolvedStatus: EmployeeAccountStatus =
+      accountStatus === "active" && before.must_change_password ? "password_setup_required" : accountStatus;
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const updRes = await dbClient
+      .from("profiles")
+      .update({
+        account_status: resolvedStatus,
+        ...(resolvedStatus === "active" || resolvedStatus === "password_setup_required"
+          ? {
+              activated_at: new Date().toISOString(),
+              deactivated_at: null,
+              ...(before.employment_status === "inactive" ? { employment_status: "active" } : {})
+            }
+          : isBlocking
+            ? { deactivated_at: new Date().toISOString() }
+            : {})
+      })
+      .eq("id", targetUserId)
+      .select("*")
+      .single();
+    const updated = unwrapSupabaseError(updRes, "Unable to update account access status");
+
+    if (!isSupabaseConfigured()) {
+      setLocalDevUserBanned(targetUserId, isBlocking);
+      if (isBlocking) {
+        await AttendanceService.recordLogoutSession(ctx.db, targetUserId, "admin_revoked").catch(() => undefined);
+      }
+    } else if (before.account_status !== "not_created") {
+      const adminDb = createServiceRoleSupabaseClient();
+      await adminDb.auth.admin.updateUserById(targetUserId, {
+        ban_duration: isBlocking ? "876000h" : "none"
+      });
+      if (isBlocking) {
+        await adminDb.rpc("rpc_revoke_user_sessions", { p_user_id: targetUserId });
+        await AttendanceService.recordLogoutSession(adminDb, targetUserId, "admin_revoked").catch(() => undefined);
+      }
+    }
+
+    await AuditService.record(ctx, {
+      action: "user.account_status_changed",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason: reason.trim(),
+      beforeData: { account_status: before.account_status },
+      afterData: { account_status: resolvedStatus }
+    });
+
+    return updated;
+  }
+
+  /**
+   * Archive an employee record while preserving historical CRM/payroll/attendance records
+   * and immediately disabling authentication access.
+   */
+  static async archiveEmployee(ctx: ServiceContext, targetUserId: string, rawInput: unknown) {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+    const parsed = archiveEmployeeSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Archive reason is required.", 400);
+    }
+    if (targetUserId === ctx.actor.userId) {
+      throw new AppError("INVALID_OPERATION", "You cannot archive your own active Admin account.", 400);
+    }
+
+    const beforeRes = await ctx.db
+      .from("profiles")
+      .select("id, role, employment_status, account_status, archived_at")
+      .eq("id", targetUserId)
+      .single();
+    const before = unwrapSupabaseError(beforeRes, "Employee not found");
+    if (before.archived_at) {
+      throw new AppError("ALREADY_ARCHIVED", "This employee is already archived.", 409);
+    }
+
+    const nowIso = new Date().toISOString();
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const upd = await dbClient
+      .from("profiles")
+      .update({
+        archived_at: nowIso,
+        archived_by: ctx.actor.userId,
+        archive_reason: parsed.data.reason,
+        employment_status: before.employment_status === "exited" ? "exited" : "inactive",
+        account_status: before.account_status === "not_created" ? "not_created" : "disabled",
+        deactivated_at: nowIso
+      })
+      .eq("id", targetUserId)
+      .select("*")
+      .single();
+    const archived = unwrapSupabaseError(upd, "Unable to archive employee");
+
+    if (!isSupabaseConfigured()) {
+      setLocalDevUserBanned(targetUserId, true);
+      await AttendanceService.recordLogoutSession(ctx.db, targetUserId, "admin_revoked").catch(() => undefined);
+    } else if (before.account_status !== "not_created") {
+      const adminDb = createServiceRoleSupabaseClient();
+      await adminDb.auth.admin.updateUserById(targetUserId, { ban_duration: "876000h" }).catch(() => undefined);
+      await adminDb.rpc("rpc_revoke_user_sessions", { p_user_id: targetUserId });
+      await AttendanceService.recordLogoutSession(adminDb, targetUserId, "admin_revoked").catch(() => undefined);
+    }
+
+    await AuditService.record(ctx, {
+      action: "user.archived",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason: parsed.data.reason,
+      beforeData: { archived_at: null, employment_status: before.employment_status, account_status: before.account_status },
+      afterData: { archived_at: nowIso, employment_status: archived.employment_status, account_status: archived.account_status }
+    });
+
+    return archived;
+  }
+
+  /**
+   * Restore an archived employee record safely.
+   * Preserves historical data and keeps login disabled until an Admin explicitly activates access.
+   */
+  static async restoreEmployee(ctx: ServiceContext, targetUserId: string, rawInput: unknown) {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+    const parsed = archiveEmployeeSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Restore reason is required.", 400);
+    }
+
+    const beforeRes = await ctx.db
+      .from("profiles")
+      .select("id, employment_status, account_status, archived_at")
+      .eq("id", targetUserId)
+      .single();
+    const before = unwrapSupabaseError(beforeRes, "Employee not found");
+    if (!before.archived_at) {
+      throw new AppError("NOT_ARCHIVED", "This employee is not currently archived.", 409);
+    }
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const upd = await dbClient
+      .from("profiles")
+      .update({
+        archived_at: null,
+        archived_by: null,
+        archive_reason: null,
+        // Keep account access locked until Admin explicitly enables it after restoration
+        account_status: before.account_status === "not_created" ? "not_created" : "disabled",
+        employment_status: before.employment_status === "exited" ? "exited" : "inactive"
+      })
+      .eq("id", targetUserId)
+      .select("*")
+      .single();
+    const restored = unwrapSupabaseError(upd, "Unable to restore employee");
+
+    await AuditService.record(ctx, {
+      action: "user.restored",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason: parsed.data.reason,
+      beforeData: { archived_at: before.archived_at },
+      afterData: { archived_at: null, account_status: restored.account_status }
+    });
+
+    return restored;
+  }
+
+  /**
+   * Checks whether an employee record has protected business, payroll, attendance, document, or audit dependencies.
+   * Only records with zero protected history are eligible for permanent deletion; all others must be Archived.
+   */
+  static async inspectEmployeeDeletionEligibility(
+    ctx: ServiceContext,
+    targetUserId: string
+  ): Promise<EmployeeDeleteEligibility> {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+
+    const profRes = await ctx.db
+      .from("profiles")
+      .select("id, employee_code, role, employment_status, account_status")
+      .eq("id", targetUserId)
+      .single();
+    const profile = unwrapSupabaseError<{
+      id: string;
+      employee_code: string;
+      role: AppRole;
+      employment_status: EmploymentStatus;
+      account_status: EmployeeAccountStatus;
+    }>(profRes, "Employee not found");
+
+    if (targetUserId === ctx.actor.userId) {
+      return {
+        eligible: false,
+        reason: "You cannot delete your own active Admin account.",
+        dependencies: [{ key: "self", label: "Active Signed-In Admin Account", count: 1 }]
+      };
+    }
+
+    if (profile.role === "admin" && (profile.employment_status === "active" || profile.employment_status === "on_notice")) {
+      return {
+        eligible: false,
+        reason: "Active Admin accounts cannot be deleted. Deactivate or transition the Admin role safely first.",
+        dependencies: [{ key: "active_admin", label: "Active Admin Governance Guard", count: 1 }]
+      };
+    }
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const countQuery = async (table: string, col: string) => {
+      const r = await dbClient.from(table).select("id", { count: "exact", head: true }).eq(col, targetUserId);
+      return r.count ?? 0;
+    };
+    const orCount = async (table: string, expr: string) => {
+      const r = await dbClient.from(table).select("id", { count: "exact", head: true }).or(expr);
+      return r.count ?? 0;
+    };
+
+    const [
+      payrollCount,
+      payslipCount,
+      attendanceCount,
+      leaveCount,
+      docCount,
+      idCardCount,
+      letterCount,
+      leadCount,
+      clientCount,
+      dealCount,
+      dailyUpdateCount,
+      workItemCount,
+      assetCount,
+      subordinateCount,
+      teamLeadCount,
+      auditActorCount
+    ] = await Promise.all([
+      countQuery("payroll_items", "employee_id"),
+      countQuery("payslips", "employee_id"),
+      countQuery("attendance_records", "user_id"),
+      countQuery("leave_requests", "user_id"),
+      countQuery("employee_documents", "employee_id"),
+      countQuery("employee_id_cards", "employee_id"),
+      countQuery("hr_letters", "employee_id"),
+      orCount("leads", `original_generator_id.eq.${targetUserId},current_handler_id.eq.${targetUserId}`),
+      orCount("clients", `original_generator_id.eq.${targetUserId},current_handler_id.eq.${targetUserId}`),
+      countQuery("deals", "owner_id"),
+      countQuery("daily_updates", "user_id"),
+      countQuery("work_items", "owner_id"),
+      countQuery("asset_assignments", "employee_id"),
+      countQuery("profiles", "reporting_manager_id"),
+      countQuery("teams", "manager_id"),
+      countQuery("audit_log", "actor_id")
+    ]);
+
+    const checks: EmployeeDeleteDependency[] = [
+      { key: "payroll", label: "Payroll Calculations", count: payrollCount },
+      { key: "payslips", label: "Issued Payslips", count: payslipCount },
+      { key: "attendance", label: "Attendance Records", count: attendanceCount },
+      { key: "leave", label: "Leave Requests", count: leaveCount },
+      { key: "documents", label: "HR Documents", count: docCount },
+      { key: "id_cards", label: "Employee ID Cards", count: idCardCount },
+      { key: "letters", label: "HR Letters", count: letterCount },
+      { key: "leads", label: "CRM Leads", count: leadCount },
+      { key: "clients", label: "CRM Clients", count: clientCount },
+      { key: "deals", label: "Sales Deals", count: dealCount },
+      { key: "daily_updates", label: "Daily Work Updates", count: dailyUpdateCount },
+      { key: "work_items", label: "Planner / Board Tasks", count: workItemCount },
+      { key: "assets", label: "Asset Assignments", count: assetCount },
+      { key: "reports", label: "Direct Reports", count: subordinateCount },
+      { key: "teams", label: "Managed Teams", count: teamLeadCount },
+      { key: "audit", label: "Audit Trail Actions", count: auditActorCount }
+    ];
+
+    const dependencies = checks.filter((c) => c.count > 0);
+    if (dependencies.length > 0) {
+      return {
+        eligible: false,
+        reason: "Employee has protected business, payroll, attendance, document, or audit history. Use Archive / Offboarding instead of permanent deletion.",
+        dependencies
+      };
+    }
+
+    return { eligible: true, reason: null, dependencies: [] };
+  }
+
+  /**
+   * Permanently deletes an eligible employee record that has zero historical dependencies
+   * (such as accidental drafts or unused setup accounts).
+   */
+  static async deleteEmployee(ctx: ServiceContext, targetUserId: string, rawInput: unknown) {
+    requirePermission(ctx.actor, "user:manage_roles");
+    assertValidUuid(targetUserId, "employee");
+    const parsed = deleteEmployeeSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new AppError("VALIDATION_ERROR", parsed.error.issues[0]?.message || "Invalid delete confirmation.", 400);
+    }
+
+    const profRes = await ctx.db
+      .from("profiles")
+      .select("id, employee_code, full_name, email, role, account_status")
+      .eq("id", targetUserId)
+      .single();
+    const target = unwrapSupabaseError<{
+      id: string;
+      employee_code: string;
+      full_name: string;
+      email: string;
+      role: AppRole;
+      account_status: EmployeeAccountStatus;
+    }>(profRes, "Employee not found");
+
+    if (parsed.data.confirmEmployeeCode.trim().toUpperCase() !== target.employee_code.toUpperCase()) {
+      throw new AppError(
+        "CONFIRMATION_MISMATCH",
+        `Enter exact Employee ID "${target.employee_code}" to confirm permanent deletion.`,
+        400
+      );
+    }
+
+    const eligibility = await UserService.inspectEmployeeDeletionEligibility(ctx, targetUserId);
+    if (!eligibility.eligible) {
+      throw new AppError(
+        "DELETE_BLOCKED_DEPENDENCIES",
+        eligibility.reason || "Employee has protected historical records and must be archived instead.",
+        409,
+        { dependencies: eligibility.dependencies }
+      );
+    }
+
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+
+    // Clean up non-historical profile-scoped setup children before deleting the profile
+    await Promise.all([
+      dbClient.from("employee_private").delete().eq("employee_id", targetUserId),
+      dbClient.from("employee_education").delete().eq("employee_id", targetUserId),
+      dbClient.from("employee_experience").delete().eq("employee_id", targetUserId),
+      dbClient.from("employee_certifications").delete().eq("employee_id", targetUserId),
+      dbClient.from("joining_checklists").delete().eq("employee_id", targetUserId),
+      dbClient.from("employee_permission_overrides").delete().eq("user_id", targetUserId),
+      dbClient.from("employee_onboarding").update({ employee_id: null }).eq("employee_id", targetUserId)
+    ]);
+
+    const delRes = await dbClient.from("profiles").delete().eq("id", targetUserId);
+    if (delRes.error) {
+      throw new AppError("DELETE_FAILED", delRes.error.message || "Unable to permanently delete employee record.", 500);
+    }
+
+    if (!isSupabaseConfigured()) {
+      deleteLocalDevAuthAccount(targetUserId);
+    } else if (target.account_status !== "not_created") {
+      const adminDb = createServiceRoleSupabaseClient();
+      await adminDb.auth.admin.deleteUser(targetUserId).catch(() => undefined);
+    }
+
+    await AuditService.record(ctx, {
+      action: "user.deleted",
+      entityType: "profile",
+      entityId: targetUserId,
+      reason: parsed.data.reason,
+      beforeData: {
+        employee_code: target.employee_code,
+        full_name: target.full_name,
+        email: target.email,
+        role: target.role
+      },
+      afterData: { deleted: true }
+    });
+
+    return { deletedId: targetUserId, employeeCode: target.employee_code };
   }
 }
 

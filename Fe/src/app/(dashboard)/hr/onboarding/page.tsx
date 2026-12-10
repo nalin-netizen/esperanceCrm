@@ -13,9 +13,10 @@ export default async function HrOnboardingPage() {
   });
 
   const canActivate = canPerform(ctx.actor, "employee:activate");
-  const [records, departments, teams, managers] = await Promise.all([
+  const [records, departments, designations, teams, managers] = await Promise.all([
     HrOnboardingService.listOnboarding(ctx),
     HrOnboardingService.listDepartments(ctx),
+    HrOnboardingService.listDesignations(ctx),
     TeamService.listTeams(ctx),
     UserService.listActiveManagers(ctx)
   ]);
@@ -24,6 +25,7 @@ export default async function HrOnboardingPage() {
     <HrOnboardingView
       initialRecords={records as Array<Record<string, unknown>>}
       departments={departments as Array<Record<string, unknown>>}
+      designations={designations as Array<Record<string, unknown>>}
       teams={teams}
       managers={managers}
       canActivate={canActivate}

@@ -51,6 +51,7 @@ interface PageOf<T> {
 export function RecruitmentBoardView({
   view,
   openings = [],
+  departments = [],
   board,
   tablePage,
   stageFilter,
@@ -62,6 +63,7 @@ export function RecruitmentBoardView({
 }: {
   view: "kanban" | "table";
   openings?: HrRow[];
+  departments?: Array<{ id: string; name: string }>;
   /** Newest candidates per stage with exact per-stage totals (kanban view). */
   board: Array<{ stage: CandidateStage; items: HrRow[]; total: number }> | null;
   /** One database page of candidates (table view). */
@@ -663,7 +665,17 @@ export function RecruitmentBoardView({
         >
           <FormField label="Job Title" required><Input required value={openingEditForm.title} onChange={(e) => setOpeningEditForm({ ...openingEditForm, title: e.target.value })} /></FormField>
           <div className="grid gap-3 sm:grid-cols-2">
-            <FormField label="Department"><Input value={openingEditForm.department} onChange={(e) => setOpeningEditForm({ ...openingEditForm, department: e.target.value })} /></FormField>
+            <FormField label="Department">
+              <SelectNative value={openingEditForm.department} onChange={(e) => setOpeningEditForm({ ...openingEditForm, department: e.target.value })}>
+                <option value="">Select department...</option>
+                {openingEditForm.department && !departments.some((d) => d.name === openingEditForm.department) ? (
+                  <option value={openingEditForm.department}>{openingEditForm.department}</option>
+                ) : null}
+                {departments.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name}</option>
+                ))}
+              </SelectNative>
+            </FormField>
             <FormField label="Location"><Input value={openingEditForm.location} onChange={(e) => setOpeningEditForm({ ...openingEditForm, location: e.target.value })} /></FormField>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">

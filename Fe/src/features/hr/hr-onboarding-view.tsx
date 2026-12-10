@@ -13,6 +13,7 @@ import {
   addEmployeeEducationAction,
   addEmployeeExperienceAction,
   createDepartmentAction,
+  createDesignationAction,
   saveOnboardingDraftAction
 } from "./hrms-actions";
 
@@ -34,12 +35,14 @@ type Row = Record<string, unknown>;
 export function HrOnboardingView({
   initialRecords,
   departments,
+  designations,
   teams,
   managers,
   canActivate
 }: {
   initialRecords: Row[];
   departments: Row[];
+  designations: Row[];
   teams: Array<{ id: string; name: string }>;
   managers: Array<{ id: string; full_name: string }>;
   canActivate: boolean;
@@ -49,6 +52,8 @@ export function HrOnboardingView({
   const [busy, setBusy] = React.useState(false);
   const [deptDrawer, setDeptDrawer] = React.useState(false);
   const [deptForm, setDeptForm] = React.useState({ name: "", code: "", description: "" });
+  const [desDrawer, setDesDrawer] = React.useState(false);
+  const [desForm, setDesForm] = React.useState({ name: "", code: "", description: "" });
   const [activatedBanner, setActivatedBanner] = React.useState<{ email: string; tempPw: string } | null>(null);
 
   const draft = ((selected?.draft_payload ?? {}) as Record<string, unknown>);
@@ -207,6 +212,9 @@ export function HrOnboardingView({
             <Button variant="outline" size="sm" onClick={() => setDeptDrawer(true)}>
               <Plus className="h-4 w-4" /> Add Department
             </Button>
+            <Button variant="outline" size="sm" onClick={() => setDesDrawer(true)}>
+              <Plus className="h-4 w-4" /> Add Designation
+            </Button>
             <Button size="sm" onClick={() => loadRecord(null)}>
               <Plus className="h-4 w-4" /> New Onboarding Draft
             </Button>
@@ -308,7 +316,15 @@ export function HrOnboardingView({
                     {departments.map((d) => <option key={String(d.id)} value={String(d.name)}>{String(d.name)}</option>)}
                   </SelectNative>
                 </FormField>
-                <FormField label="Designation"><Input value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} /></FormField>
+                <FormField label="Designation">
+                  <SelectNative value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })}>
+                    <option value="">Select designation...</option>
+                    {form.designation && !designations.some((d) => String(d.name) === form.designation) ? (
+                      <option value={form.designation}>{form.designation}</option>
+                    ) : null}
+                    {designations.map((d) => <option key={String(d.id)} value={String(d.name)}>{String(d.name)}</option>)}
+                  </SelectNative>
+                </FormField>
                 <FormField label="Employment Type">
                   <SelectNative value={form.employmentType} onChange={(e) => setForm({ ...form, employmentType: e.target.value })}>
                     {["permanent", "probation", "contract", "internship", "consultant", "part_time", "temporary"].map((t) => (
@@ -545,6 +561,19 @@ export function HrOnboardingView({
           <FormField label="Code" required><Input required value={deptForm.code} onChange={(e) => setDeptForm({ ...deptForm, code: e.target.value.toUpperCase() })} placeholder="ENG" /></FormField>
           <FormField label="Description"><Textarea rows={2} value={deptForm.description} onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })} /></FormField>
           <div className="flex justify-end gap-2"><Button variant="outline" type="button" onClick={() => setDeptDrawer(false)}>Cancel</Button><Button type="submit">Save Department</Button></div>
+        </form>
+      </Drawer>
+
+      <Drawer open={desDrawer} onClose={() => setDesDrawer(false)} title="Create Designation">
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          const res = await callAction(createDesignationAction(desForm));
+          if (res) { toast.success("Designation created."); setDesDrawer(false); setDesForm({ name: "", code: "", description: "" }); }
+        }} className="space-y-4">
+          <FormField label="Designation Title" required><Input required value={desForm.name} onChange={(e) => setDesForm({ ...desForm, name: e.target.value })} /></FormField>
+          <FormField label="Code" required><Input required value={desForm.code} onChange={(e) => setDesForm({ ...desForm, code: e.target.value.toUpperCase() })} placeholder="DES-ENG" /></FormField>
+          <FormField label="Description"><Textarea rows={2} value={desForm.description} onChange={(e) => setDesForm({ ...desForm, description: e.target.value })} /></FormField>
+          <div className="flex justify-end gap-2"><Button variant="outline" type="button" onClick={() => setDesDrawer(false)}>Cancel</Button><Button type="submit">Save Designation</Button></div>
         </form>
       </Drawer>
     </div>

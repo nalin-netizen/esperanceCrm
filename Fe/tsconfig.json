@@ -39,6 +39,7 @@
     "next-env.d.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "node_modules_bad_*"
   ]
 }

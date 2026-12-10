@@ -227,3 +227,29 @@ export const updateCandidateSchema = z.object({
   source: z.string().trim().max(80).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable()
 });
+
+export const adminChangeEmailSchema = z.object({
+  email: z.string().trim().email("Please enter a valid official work email address."),
+  reason: z.string().trim().min(3, "Audit reason is required (min 3 characters).").max(500)
+});
+
+export const archiveEmployeeSchema = z.object({
+  reason: z.string().trim().min(3, "Audit reason is required to archive an employee.").max(500)
+});
+
+export const deleteEmployeeSchema = z.object({
+  reason: z.string().trim().min(3, "Audit reason is required to permanently delete an eligible record.").max(500),
+  confirmEmployeeCode: z.string().trim().min(3, "Enter the employee ID code to confirm deletion.").max(40)
+});
+
+export const createDesignationSchema = z.object({
+  name: nameField("Designation name", 120),
+  code: z
+    .string()
+    .trim()
+    .min(2, "Code must be at least 2 characters.")
+    .max(30)
+    .regex(/^[A-Za-z0-9_-]+$/, "Code may only contain letters, numbers, hyphens, and underscores."),
+  departmentId: uuidSchema.optional().nullable().or(z.literal("")),
+  description: z.string().trim().max(300).optional().nullable()
+});

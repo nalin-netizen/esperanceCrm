@@ -45,12 +45,14 @@ export function PresenceDot({
 
 export function EmployeeAvatar({
   name,
+  avatarFileId,
   presence = "offline",
   showPresence = true,
   size = "md",
   className
 }: {
   name: string;
+  avatarFileId?: string | null;
   presence?: PresenceStatus | string;
   showPresence?: boolean;
   size?: "sm" | "md" | "lg";
@@ -71,11 +73,20 @@ export function EmployeeAvatar({
       <span
         aria-hidden="true"
         className={cn(
-          "flex items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground",
+          "flex items-center justify-center overflow-hidden rounded-full bg-accent font-semibold text-accent-foreground",
           sizeClass
         )}
       >
-        {initials || "?"}
+        {avatarFileId ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={`/api/files/avatar?fileId=${encodeURIComponent(avatarFileId)}`}
+            alt={name}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          initials || "?"
+        )}
       </span>
       {showPresence ? (
         <PresenceDot

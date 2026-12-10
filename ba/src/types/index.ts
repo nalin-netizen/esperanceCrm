@@ -14,6 +14,15 @@ export type EmploymentStatus =
   | "inactive"
   | "exited";
 
+export type EmployeeAccountStatus =
+  | "not_created"
+  | "pending_activation"
+  | "active"
+  | "password_setup_required"
+  | "suspended"
+  | "disabled"
+  | "revoked";
+
 export type LeadStatus = "cold" | "warm" | "hot";
 export type LeadTemperature = "hot" | "warm" | "cold" | "unclassified";
 export type LeadWorkflowStatus =
@@ -175,6 +184,7 @@ export interface ActorContext {
   teamId: string | null;
   reportingManagerId: string | null;
   employmentStatus: EmploymentStatus;
+  accountStatus?: EmployeeAccountStatus;
   mustChangePassword: boolean;
   permissionRevision?: number;
   effectivePermissions?: Record<string, AccessScope>;
@@ -196,13 +206,19 @@ export interface ProfileRecord {
   phone: string | null;
   designation: string | null;
   department?: string | null;
+  department_id?: string | null;
   role: AppRole;
   team_id: string | null;
   reporting_manager_id: string | null;
   employment_status: EmploymentStatus;
+  account_status?: EmployeeAccountStatus;
   joining_date: string | null;
   exit_date: string | null;
   avatar_file_key: string | null;
+  avatar_file_id?: string | null;
+  archived_at?: string | null;
+  archived_by?: string | null;
+  archive_reason?: string | null;
   must_change_password?: boolean;
   password_changed_at?: string | null;
   permission_revision?: number;

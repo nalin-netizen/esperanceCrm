@@ -32,12 +32,16 @@ export function AdminCreateEmployeeDrawer({
   open,
   teams,
   managers,
+  departments,
+  designations,
   onClose,
   onCreated
 }: {
   open: boolean;
   teams: Array<{ id: string; name: string }>;
   managers: Array<{ id: string; full_name: string }>;
+  departments: Array<{ id: string; name: string }>;
+  designations: Array<{ id: string; name: string }>;
   onClose: () => void;
   onCreated: (creds: { email: string; temporaryPassword: string; fullName: string }) => void;
 }) {
@@ -146,10 +150,20 @@ export function AdminCreateEmployeeDrawer({
             </SelectNative>
           </FormField>
           <FormField label="Department">
-            <Input placeholder="e.g. Sales" value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+            <SelectNative value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}>
+              <option value="">Select department...</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.name}>{d.name}</option>
+              ))}
+            </SelectNative>
           </FormField>
           <FormField label="Designation">
-            <Input placeholder="e.g. Senior SDR" value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })} />
+            <SelectNative value={form.designation} onChange={(e) => setForm({ ...form, designation: e.target.value })}>
+              <option value="">Select designation...</option>
+              {designations.map((d) => (
+                <option key={d.id} value={d.name}>{d.name}</option>
+              ))}
+            </SelectNative>
           </FormField>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">

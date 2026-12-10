@@ -48,6 +48,7 @@ export type StatusDomain =
   | "proposal"
   | "onboarding"
   | "employee"
+  | "account_status"
   | "candidate"
   | "job_opening"
   | "hr_document"
@@ -342,6 +343,15 @@ export const STATUS_REGISTRY_ENTRIES: readonly StatusDefinition[] = [
   def("employee", "on_notice", "Notice Period", "orange", 3, "Serving notice period."),
   def("employee", "inactive", "Inactive", "neutral", 4, "Disabled employee account.", false),
   def("employee", "exited", "Exited", "danger", 5, "Exited organization.", false),
+
+  // Employee Authentication Account Status (`profiles.account_status`)
+  def("account_status", "not_created", "Account Not Created", "neutral", 1, "No Supabase Auth login provisioned yet."),
+  def("account_status", "pending_activation", "Pending Activation", "info", 2, "Onboarding pending Admin activation."),
+  def("account_status", "active", "Account Active", "success", 3, "Authenticated EOS access enabled."),
+  def("account_status", "password_setup_required", "Password Setup Required", "warning", 4, "Temporary password issued; employee must change password at login."),
+  def("account_status", "suspended", "Suspended", "orange", 5, "Login temporarily suspended by Admin."),
+  def("account_status", "disabled", "Disabled", "neutral", 6, "Login disabled.", false),
+  def("account_status", "revoked", "Revoked", "danger", 7, "Access permanently revoked.", false),
 
   // Recruitment (`candidates.stage` & `job_openings.status`)
   def("candidate", "applied", "Applied", "info", 1, "New application received."),

@@ -142,6 +142,20 @@ export async function createDepartmentAction(payload: { name: string; code: stri
   });
 }
 
+export async function createDesignationAction(payload: {
+  name: string;
+  code: string;
+  departmentId?: string | null;
+  description?: string | null;
+}) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.createDesignation(ctx, payload);
+    revalidateHrms();
+    return res;
+  });
+}
+
 export async function submitProfileUpdateRequestAction(payload: Parameters<typeof HrOnboardingService.submitProfileRequest>[1]) {
   return runAction(async () => {
     const ctx = await requireServiceContext();

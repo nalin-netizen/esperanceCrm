@@ -130,12 +130,14 @@ export async function POST(req: NextRequest) {
 
   const { data: profile, error: profErr } = await supabase
     .from("profiles")
-    .select("id, role, employment_status, must_change_password")
+    .select("id, role, employment_status, account_status, archived_at, must_change_password")
     .eq("id", authData.user.id)
     .single<{
       id: string;
       role: AppRole;
       employment_status: EmploymentStatus;
+      account_status?: string | null;
+      archived_at?: string | null;
       must_change_password: boolean;
     }>();
 
@@ -147,13 +149,23 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (profile.employment_status === "inactive" || profile.employment_status === "exited") {
+  const acctStatus = profile.account_status ?? "active";
+  if (
+    profile.employment_status === "inactive" ||
+    profile.employment_status === "exited" ||
+    profile.employment_status === "invited" ||
+    Boolean(profile.archived_at) ||
+    acctStatus === "disabled" ||
+    acctStatus === "suspended" ||
+    acctStatus === "revoked" ||
+    acctStatus === "not_created"
+  ) {
     await supabase.auth.signOut();
     return NextResponse.json(
       {
         error: {
           code: "ACCOUNT_DISABLED",
-          message: "Your employee account has been disabled. Contact your administrator."
+          message: "Your employee account has been disabled or suspended. Contact your administrator."
         }
       },
       { status: 403 }

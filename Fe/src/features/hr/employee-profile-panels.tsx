@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Archive, Check, Copy, KeyRound, LogOut, ShieldAlert, X } from "lucide-react";
+import { Archive, AlertTriangle, Check, Copy, KeyRound, LogOut, Mail, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import {
+  adminChangeEmailSchema,
   adminEditEmployeeSchema,
   ALL_ROLES,
   formatDate,
@@ -11,17 +12,24 @@ import {
   humanizeValue,
   ROLE_LABELS,
   type AppRole,
+  type EmployeeAccountStatus,
   type EmploymentStatus
 } from "@esperance/ba/shared";
 import { StatusBadge } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
-import { Button, Card, CardContent, CardHeader, CardTitle, FormField, Input, SelectNative } from "@/components/ui/primitives";
+import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative } from "@/components/ui/primitives";
 import { callAction } from "@/lib/action-result";
 import {
+  adminChangeEmailAction,
   adminEditEmployeeAction,
   adminResetPasswordAction,
   adminRevokeSessionsAction,
+  archiveEmployeeAction,
   archiveEmployeeDocumentAction,
+  deleteEmployeeAction,
+  inspectEmployeeDeleteEligibilityAction,
+  restoreEmployeeAction,
+  setAccountStatusAction,
   setEmploymentStatusAction,
   updateRoleAction,
   verifyEmployeeDocumentAction
@@ -153,11 +161,15 @@ export function EmployeeEditPanel({
   employee,
   teams,
   managers,
+  departments,
+  designations,
   accountActivity
 }: {
   employee: Record<string, unknown>;
   teams: Array<{ id: string; name: string }>;
   managers: Array<{ id: string; full_name: string }>;
+  departments: Array<{ id: string; name: string }>;
+  designations: Array<{ id: string; name: string }>;
   accountActivity: Array<{ id: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
 }) {
   const [editForm, setEditForm] = React.useState({
@@ -166,6 +178,10 @@ export function EmployeeEditPanel({
     designation: String(employee.designation || ""),
     department: String(employee.department || ""),
     joiningDate: String(employee.joining_date || ""),
+    reason: ""
+  });
+  const [emailForm, setEmailForm] = React.useState({
+    email: String(employee.email || ""),
     reason: ""
   });
   const [role, setRole] = React.useState<AppRole>(employee.role as AppRole);
@@ -177,9 +193,21 @@ export function EmployeeEditPanel({
   const [reasonModal, setReasonModal] = React.useState<
     | null
     | { kind: "status"; nextStatus: EmploymentStatus }
+    | { kind: "account_status"; nextStatus: EmployeeAccountStatus; label: string }
+    | { kind: "archive" }
+    | { kind: "restore" }
     | { kind: "reset_pw" }
     | { kind: "revoke_sessions" }
   >(null);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleteCheck, setDeleteCheck] = React.useState<{
+    loading: boolean;
+    eligible: boolean;
+    reason: string | null;
+    dependencies: Array<{ key: string; label: string; count: number }>;
+  } | null>(null);
+  const [deleteConfirmCode, setDeleteConfirmCode] = React.useState("");
+  const [deleteReason, setDeleteReason] = React.useState("");
 
   const handleEditDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,7 +264,16 @@ export function EmployeeEditPanel({
     try {
       if (reasonModal.kind === "status") {
         await callAction(setEmploymentStatusAction(String(employee.id), reasonModal.nextStatus, why));
-        toast.success(reasonModal.nextStatus === "active" ? "Account activated." : "Account deactivated.");
+        toast.success(reasonModal.nextStatus === "active" ? "Employment reactivated." : "Employment status updated.");
+      } else if (reasonModal.kind === "account_status") {
+        await callAction(setAccountStatusAction(String(employee.id), reasonModal.nextStatus, why));
+        toast.success(`Login access updated: ${reasonModal.label}`);
+      } else if (reasonModal.kind === "archive") {
+        await callAction(archiveEmployeeAction(String(employee.id), why));
+        toast.success("Employee archived and login disabled.");
+      } else if (reasonModal.kind === "restore") {
+        await callAction(restoreEmployeeAction(String(employee.id), why));
+        toast.success("Employee restored. Login stays disabled until explicitly activated.");
       } else if (reasonModal.kind === "reset_pw") {
         const res = await callAction(adminResetPasswordAction(String(employee.id), why));
         setTempPwBanner(res.temporaryPassword);
@@ -248,6 +285,64 @@ export function EmployeeEditPanel({
       setReasonModal(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Unable to save your changes. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleChangeEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    const parsed = adminChangeEmailSchema.safeParse(emailForm);
+    if (!parsed.success) {
+      toast.error(parsed.error.issues[0]?.message || "Invalid email update fields.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await callAction(adminChangeEmailAction(String(employee.id), parsed.data));
+      toast.success("Official work email synchronized across Supabase Auth and Employee Profile.");
+      setEmailForm((f) => ({ ...f, reason: "" }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to change employee email.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDeleteDrawer = async () => {
+    setDeleteOpen(true);
+    setDeleteConfirmCode("");
+    setDeleteReason("");
+    setDeleteCheck({ loading: true, eligible: false, reason: null, dependencies: [] });
+    try {
+      const res = await callAction(inspectEmployeeDeleteEligibilityAction(String(employee.id)));
+      setDeleteCheck({ loading: false, ...res });
+    } catch (err) {
+      setDeleteCheck({
+        loading: false,
+        eligible: false,
+        reason: err instanceof Error ? err.message : "Unable to inspect dependencies.",
+        dependencies: []
+      });
+    }
+  };
+
+  const handleDeleteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deleteCheck?.eligible || busy) return;
+    setBusy(true);
+    try {
+      await callAction(
+        deleteEmployeeAction(String(employee.id), {
+          confirmEmployeeCode: deleteConfirmCode,
+          reason: deleteReason
+        })
+      );
+      toast.success("Employee permanently deleted.");
+      window.location.assign("/employees");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Unable to permanently delete employee.");
     } finally {
       setBusy(false);
     }
@@ -292,10 +387,26 @@ export function EmployeeEditPanel({
               <Input type="tel" placeholder="Enter phone number" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} />
             </FormField>
             <FormField label="Department">
-              <Input placeholder="Enter department" value={editForm.department} onChange={(e) => setEditForm({ ...editForm, department: e.target.value })} />
+              <SelectNative value={editForm.department} onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}>
+                <option value="">Select department...</option>
+                {editForm.department && !departments.some((d) => d.name === editForm.department) ? (
+                  <option value={editForm.department}>{editForm.department}</option>
+                ) : null}
+                {departments.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name}</option>
+                ))}
+              </SelectNative>
             </FormField>
             <FormField label="Designation">
-              <Input placeholder="Enter designation" value={editForm.designation} onChange={(e) => setEditForm({ ...editForm, designation: e.target.value })} />
+              <SelectNative value={editForm.designation} onChange={(e) => setEditForm({ ...editForm, designation: e.target.value })}>
+                <option value="">Select designation...</option>
+                {editForm.designation && !designations.some((d) => d.name === editForm.designation) ? (
+                  <option value={editForm.designation}>{editForm.designation}</option>
+                ) : null}
+                {designations.map((d) => (
+                  <option key={d.id} value={d.name}>{d.name}</option>
+                ))}
+              </SelectNative>
             </FormField>
             <FormField label="Joining Date">
               <Input type="date" value={editForm.joiningDate} onChange={(e) => setEditForm({ ...editForm, joiningDate: e.target.value })} />
@@ -348,31 +459,73 @@ export function EmployeeEditPanel({
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>Account and Password</CardTitle></CardHeader>
-        <CardContent className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-secondary-foreground">
-            <ShieldAlert className="h-4 w-4 text-[var(--warning)]" />
-            <span>
-              Account status: <strong>{humanizeValue(String(employee.employment_status))}</strong>
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "revoke_sessions" })}>
-              <LogOut className="h-3.5 w-3.5" /> Sign Out Everywhere
-            </Button>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "reset_pw" })}>
-              <KeyRound className="h-3.5 w-3.5" /> Reset Password
-            </Button>
-            {employee.employment_status === "active" || employee.employment_status === "on_notice" ? (
-              <Button size="sm" variant="danger" disabled={busy} onClick={() => setReasonModal({ kind: "status", nextStatus: "inactive" })}>
-                Deactivate Account
+        <CardHeader><CardTitle className="flex items-center gap-2"><Mail className="h-4 w-4" /> Official Work Email (Synced with Supabase Auth)</CardTitle></CardHeader>
+        <CardContent>
+          <form onSubmit={handleChangeEmail} className="grid gap-3 sm:grid-cols-3">
+            <FormField label="Official Email" required>
+              <Input type="email" required value={emailForm.email} onChange={(e) => setEmailForm({ ...emailForm, email: e.target.value })} />
+            </FormField>
+            <FormField label="Reason for Email Change" required className="sm:col-span-2">
+              <Input required placeholder="e.g. Name update or official domain transition" value={emailForm.reason} onChange={(e) => setEmailForm({ ...emailForm, reason: e.target.value })} />
+            </FormField>
+            <div className="sm:col-span-3 flex justify-end">
+              <Button type="submit" size="sm" variant="outline" disabled={busy}>Sync Email Across Auth & Profile</Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>Account Access, Password & Lifecycle Governance</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-secondary-foreground">
+              <ShieldAlert className="h-4 w-4 text-[var(--warning)]" />
+              <span>Employment:</span>
+              <StatusBadge value={String(employee.employment_status)} domain="employee" />
+              <span className="ml-2">Access:</span>
+              <StatusBadge value={String(employee.account_status || "active")} domain="account_status" />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "revoke_sessions" })}>
+                <LogOut className="h-3.5 w-3.5" /> Sign Out Everywhere
               </Button>
-            ) : (
-              <Button size="sm" disabled={busy} onClick={() => setReasonModal({ kind: "status", nextStatus: "active" })}>
-                Activate Account
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "reset_pw" })}>
+                <KeyRound className="h-3.5 w-3.5" /> Reset Password
               </Button>
-            )}
+              {employee.account_status === "active" || employee.account_status === "password_setup_required" ? (
+                <>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "account_status", nextStatus: "suspended", label: "Suspend Login Access" })}>
+                    Suspend Access
+                  </Button>
+                  <Button size="sm" variant="danger" disabled={busy} onClick={() => setReasonModal({ kind: "status", nextStatus: "inactive" })}>
+                    Deactivate Account
+                  </Button>
+                </>
+              ) : !employee.archived_at ? (
+                <Button size="sm" disabled={busy} onClick={() => setReasonModal({ kind: "account_status", nextStatus: "active", label: "Enable Login Access" })}>
+                  Activate Login Access
+                </Button>
+              ) : null}
+              {employee.archived_at ? (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "restore" })}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Restore Employee
+                </Button>
+              ) : (
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setReasonModal({ kind: "archive" })}>
+                  <Archive className="h-3.5 w-3.5" /> Archive Employee
+                </Button>
+              )}
+              <Button size="sm" variant="danger" disabled={busy} onClick={() => void openDeleteDrawer()}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete Eligibility
+              </Button>
+            </div>
           </div>
+          {employee.archived_at ? (
+            <p className="rounded border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
+              Archived on {formatDateTime(String(employee.archived_at))}{employee.archive_reason ? ` · Reason: ${String(employee.archive_reason)}` : ""}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
@@ -404,11 +557,17 @@ export function EmployeeEditPanel({
             ? "Reset Employee Password"
             : reasonModal?.kind === "revoke_sessions"
               ? "Sign Out Everywhere"
-              : reasonModal?.kind === "status"
-                ? reasonModal.nextStatus === "active"
-                  ? "Activate Account"
-                  : "Deactivate Account"
-                : ""
+              : reasonModal?.kind === "account_status"
+                ? reasonModal.label
+                : reasonModal?.kind === "archive"
+                  ? "Archive Employee Record"
+                  : reasonModal?.kind === "restore"
+                    ? "Restore Archived Employee"
+                    : reasonModal?.kind === "status"
+                      ? reasonModal.nextStatus === "active"
+                        ? "Activate Account"
+                        : "Deactivate Account"
+                      : ""
         }
         description="Your reason is saved with this change in the audit log."
         label="Reason"
@@ -417,15 +576,90 @@ export function EmployeeEditPanel({
             ? "Generate Temporary Password"
             : reasonModal?.kind === "revoke_sessions"
               ? "Sign Out Everywhere"
-              : reasonModal?.kind === "status" && reasonModal.nextStatus === "active"
-                ? "Activate Account"
-                : "Deactivate Account"
+              : reasonModal?.kind === "account_status"
+                ? reasonModal.label
+                : reasonModal?.kind === "archive"
+                  ? "Archive Employee"
+                  : reasonModal?.kind === "restore"
+                    ? "Restore Employee"
+                    : reasonModal?.kind === "status" && reasonModal.nextStatus === "active"
+                      ? "Activate Account"
+                      : "Deactivate Account"
         }
-        confirmVariant={reasonModal?.kind === "status" && reasonModal.nextStatus !== "active" ? "danger" : "primary"}
+        confirmVariant={
+          reasonModal?.kind === "archive" ||
+          (reasonModal?.kind === "account_status" && reasonModal.nextStatus !== "active") ||
+          (reasonModal?.kind === "status" && reasonModal.nextStatus !== "active")
+            ? "danger"
+            : "primary"
+        }
         busy={busy}
         onClose={() => setReasonModal(null)}
         onConfirm={executeReasonAction}
       />
+
+      <Drawer
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title={`Permanent Delete Check: ${String(employee.full_name)}`}
+        description="Permanent deletion is permitted only when an employee has zero historical business, payroll, attendance, document, or audit dependencies."
+      >
+        {deleteCheck?.loading ? (
+          <p className="text-sm text-muted-foreground">Inspecting database dependencies...</p>
+        ) : deleteCheck && !deleteCheck.eligible ? (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-2">
+              <div className="flex items-center gap-2 font-semibold text-foreground">
+                <AlertTriangle className="h-4 w-4 text-amber-500" />
+                <span>Permanent Deletion Blocked</span>
+              </div>
+              <p className="text-xs text-secondary-foreground">{deleteCheck.reason}</p>
+            </div>
+            {deleteCheck.dependencies.length > 0 ? (
+              <ul className="divide-y divide-border rounded-md border border-border text-xs">
+                {deleteCheck.dependencies.map((d) => (
+                  <li key={d.key} className="flex items-center justify-between px-3 py-2">
+                    <span>{d.label}</span>
+                    <span className="font-mono font-semibold">{d.count}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setDeleteOpen(false)}>Close</Button>
+              {!employee.archived_at ? (
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    setDeleteOpen(false);
+                    setReasonModal({ kind: "archive" });
+                  }}
+                >
+                  <Archive className="h-3.5 w-3.5" /> Archive Instead
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleDeleteSubmit} className="space-y-4 text-sm">
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">
+              This unused employee record has zero historical dependencies and can be permanently deleted.
+            </div>
+            <FormField label={`Type "${String(employee.employee_code)}" to confirm`} required>
+              <Input required placeholder={String(employee.employee_code)} value={deleteConfirmCode} onChange={(e) => setDeleteConfirmCode(e.target.value)} />
+            </FormField>
+            <FormField label="Audit Reason" required>
+              <Input required placeholder="Why are you permanently deleting this record?" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} />
+            </FormField>
+            <div className="flex justify-end gap-2 border-t border-border pt-4">
+              <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="danger" disabled={busy}>
+                <Trash2 className="h-3.5 w-3.5" /> {busy ? "Deleting..." : "Permanently Delete"}
+              </Button>
+            </div>
+          </form>
+        )}
+      </Drawer>
     </div>
   );
 }

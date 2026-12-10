@@ -5,11 +5,17 @@ import { ArrowLeft, Gauge, Pencil } from "lucide-react";
 import {
   AttendanceService,
   canPerform,
+  formatDate,
   formatInrFromPaise,
   getPermissionScope,
+  HrLettersAndPoliciesService,
   HrLifecycleService,
   HrOnboardingService,
   HRService,
+  IdCardService,
+  LeavePolicyService,
+  LeaveService,
+  PayrollService,
   PermissionService,
   PresenceService,
   RecordRefService,
@@ -34,6 +40,7 @@ import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { EmployeeProfileTabs } from "@/features/hr/employee-profile-tabs";
 import { EmployeeDocumentsPanel, EmployeeEditPanel } from "@/features/hr/employee-profile-panels";
+import { EmployeePhotoUploader } from "@/features/hr/employee-photo-uploader";
 import { EmployeePermissionOverridesPanel } from "@/features/hr/employee-permission-overrides-panel";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
 
@@ -205,11 +212,188 @@ async function EmployeeAttendanceSection({ ctx, employeeId, isSelf }: { ctx: Ser
   );
 }
 
+async function EmployeeIdCardSection({
+  ctx,
+  employee,
+  isSelf,
+  canEditPhoto
+}: {
+  ctx: ServiceContext;
+  employee: Record<string, unknown>;
+  isSelf: boolean;
+  canEditPhoto: boolean;
+}) {
+  const employeeId = String(employee.id);
+  const cards = await IdCardService.listCards(ctx, employeeId).catch(() => []);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-secondary-foreground">Official CR80 digital ID cards & R2 employee photograph.</p>
+        <ButtonLink href={isSelf ? "/my-id-card" : "/hr/id-cards"} variant="outline" size="sm">
+          Open ID Card Console
+        </ButtonLink>
+      </div>
+      {canEditPhoto ? (
+        <EmployeePhotoUploader
+          employeeId={employeeId}
+          currentAvatarFileId={(employee.avatar_file_id as string | null) ?? null}
+        />
+      ) : null}
+      {cards.length === 0 ? (
+        <p className="text-muted-foreground">No CR80 ID card issued yet.</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-md border border-border text-xs">
+          {cards.map((c: Record<string, unknown>) => (
+            <li key={String(c.id)} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <div>
+                <span className="font-mono font-semibold">{String(c.card_serial_no || "CR80")}</span>
+                <span className="ml-2 text-muted-foreground">Issued {formatDate(c.issued_at as string | null)}</span>
+              </div>
+              <StatusBadge value={String(c.status)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+async function EmployeeLettersSection({ ctx, employeeId, isSelf }: { ctx: ServiceContext; employeeId: string; isSelf: boolean }) {
+  const letters = await HrLettersAndPoliciesService.listLetters(ctx, employeeId).catch(() => []);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-secondary-foreground">Official employment letters issued via HR & stored privately in Cloudflare R2.</p>
+        <ButtonLink href={isSelf ? "/my-hr" : "/hr/letters"} variant="outline" size="sm">
+          {isSelf ? "Open My HR" : "Open HR Letters"}
+        </ButtonLink>
+      </div>
+      {letters.length === 0 ? (
+        <p className="text-muted-foreground">No employment letters generated or issued yet.</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-md border border-border text-xs">
+          {letters.map((l: Record<string, unknown>) => (
+            <li key={String(l.id)} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <div>
+                <p className="font-medium text-foreground">{String(l.title)}</p>
+                <p className="text-muted-foreground">{String(l.letter_type)} · {formatDate(l.created_at as string | null)}</p>
+              </div>
+              <StatusBadge value={String(l.status)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+async function EmployeeLeaveSection({ ctx, employeeId, isSelf }: { ctx: ServiceContext; employeeId: string; isSelf: boolean }) {
+  const [balances, requests] = await Promise.all([
+    LeavePolicyService.ensureAndGetBalances(ctx, employeeId).catch(() => []),
+    LeaveService.listLeaveRequests(ctx, { userId: employeeId }).catch(() => [])
+  ]);
+  const recentRequests = requests.slice(0, 10);
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-secondary-foreground">Current year leave balances and recent leave requests.</p>
+        <ButtonLink href={isSelf ? "/my-hr" : "/hr/leave"} variant="outline" size="sm">
+          Open Leave Management
+        </ButtonLink>
+      </div>
+      {balances.length > 0 ? (
+        <div className="grid gap-2 sm:grid-cols-3">
+          {balances.map((b: Record<string, unknown>) => {
+            const lt = b.leave_type as { name?: string; code?: string } | null;
+            return (
+              <div key={String(b.id)} className="rounded-md border border-border p-3 text-xs">
+                <p className="font-medium text-foreground">{lt?.name || String(b.leave_type_id)}</p>
+                <p className="mt-1 tabular-nums text-muted-foreground">
+                  Available: <strong className="text-foreground">{String(b.available_days ?? 0)}</strong> · Used: {String(b.used_days ?? 0)}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {recentRequests.length === 0 ? (
+        <p className="text-muted-foreground">No leave requests recorded.</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-md border border-border text-xs">
+          {recentRequests.map((r: Record<string, unknown>) => (
+            <li key={String(r.id)} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span>{String(r.leave_type)} · {formatDate(r.start_date as string)} to {formatDate(r.end_date as string)} ({String(r.total_days ?? 1)}d)</span>
+              <StatusBadge value={String(r.status)} domain="leave" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+async function EmployeePayrollSection({
+  ctx,
+  employeeId,
+  isSelf,
+  canReadSalary,
+  canReadPayslips
+}: {
+  ctx: ServiceContext;
+  employeeId: string;
+  isSelf: boolean;
+  canReadSalary: boolean;
+  canReadPayslips: boolean;
+}) {
+  const [compensations, payslips] = await Promise.all([
+    canReadSalary || isSelf ? PayrollService.listEmployeeCompensations(ctx, employeeId).catch(() => []) : Promise.resolve([]),
+    canReadPayslips ? PayrollService.listPayslips(ctx, employeeId).catch(() => []) : Promise.resolve([])
+  ]);
+  const activeComp = compensations.find((c: Record<string, unknown>) => Boolean(c.is_active)) ?? compensations[0] ?? null;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-secondary-foreground">Approved salary compensation and published payslips.</p>
+        <ButtonLink href={isSelf ? "/my-hr" : "/hr/payroll"} variant="outline" size="sm">
+          {isSelf ? "Open My Payslips" : "Open Payroll"}
+        </ButtonLink>
+      </div>
+      {activeComp ? (
+        <div className="rounded-md border border-border p-3 text-xs">
+          <p className="font-semibold text-foreground">
+            Active Annual CTC: {formatInrFromPaise(Number((activeComp as Record<string, unknown>).annual_ctc_paise ?? 0))}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Monthly Gross: {formatInrFromPaise(Number((activeComp as Record<string, unknown>).monthly_gross_paise ?? 0))} · Effective {formatDate((activeComp as Record<string, unknown>).effective_from as string | null)}
+          </p>
+        </div>
+      ) : (
+        <p className="text-muted-foreground">No active compensation structure assigned yet.</p>
+      )}
+      {payslips.length === 0 ? (
+        <p className="text-muted-foreground">No payslips issued yet.</p>
+      ) : (
+        <ul className="divide-y divide-border rounded-md border border-border text-xs">
+          {payslips.map((p: Record<string, unknown>) => (
+            <li key={String(p.id)} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <span>Period {String(p.period_code)} · Net Pay {formatInrFromPaise(Number(p.net_pay_paise ?? 0))}</span>
+              <StatusBadge value={String(p.status)} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; employee: Record<string, unknown> }) {
   const employeeId = String(employee.id);
-  const [teams, managers, accountActivity, permissionSummary] = await Promise.all([
+  const [teams, managers, departments, designations, accountActivity, permissionSummary] = await Promise.all([
     TeamService.listTeams(ctx),
     UserService.listActiveManagers(ctx),
+    HrOnboardingService.listDepartments(ctx).catch(() => []),
+    HrOnboardingService.listDesignations(ctx).catch(() => []),
     UserService.getEmployeeAccountActivity(ctx, employeeId),
     PermissionService.listEmployeeOverrides(ctx, employeeId)
   ]);
@@ -219,6 +403,8 @@ async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; emp
         employee={employee}
         teams={teams}
         managers={managers}
+        departments={departments as Array<{ id: string; name: string }>}
+        designations={designations as Array<{ id: string; name: string }>}
         accountActivity={accountActivity}
       />
       <EmployeePermissionOverridesPanel
@@ -253,11 +439,18 @@ export default async function EmployeeProfilePage({ params }: Params) {
 
   const ctx = await requireServiceContext({ requiredAction: "employee:read_directory" });
   const isAdmin = ctx.actor.role === "admin";
+  const isHr = ctx.actor.role === "hr";
   const isSelf = ctx.actor.userId === employeeId;
-  const canVerifyDocs = isAdmin || ctx.actor.role === "hr";
+  const canVerifyDocs = isAdmin || isHr;
   const canReadPrivate = canPerform(ctx.actor, "employee:read_private");
-  const canReadDocs = canPerform(ctx.actor, "hr_document:read") && (isAdmin || ctx.actor.role === "hr" || isSelf);
+  const canReadDocs = canPerform(ctx.actor, "hr_document:read") && (isAdmin || isHr || isSelf);
   const canReadAttendance = isSelf || canPerform(ctx.actor, "attendance:read_team");
+  const canReadIdCard = isSelf || isAdmin || isHr;
+  const canReadLetters = isSelf || (canPerform(ctx.actor, "hr_letter:read") && (isAdmin || isHr));
+  const canReadLeave = isSelf || canPerform(ctx.actor, "attendance:read_team") || canPerform(ctx.actor, "leave_policy:manage");
+  const canReadSalary = isSelf || canPerform(ctx.actor, "salary:read");
+  const canReadPayslips = isSelf || (canPerform(ctx.actor, "payslip:read") && (isAdmin || isHr));
+  const canReadPayroll = canReadSalary || canReadPayslips;
   // Performance is confidential: self, org-wide roles, or the employee's own manager (service re-checks).
   const kpiScope = getPermissionScope(ctx.actor, "kpi:read");
   const canViewPerformance =
@@ -281,8 +474,20 @@ export default async function EmployeeProfilePage({ params }: Params) {
         <ArrowLeft className="h-4 w-4" /> Back to Employees
       </ButtonLink>
 
+      {employee.archived_at ? (
+        <div className="rounded-[8px] border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-foreground">
+          <strong>Archived Employee Record</strong> · Archived {formatDate(String(employee.archived_at))}
+          {employee.archive_reason ? ` · Reason: ${String(employee.archive_reason)}` : ""}. Authentication login is disabled while historical records are preserved.
+        </div>
+      ) : null}
+
       <header className="flex flex-col gap-4 rounded-[10px] border border-border bg-card p-5 sm:flex-row sm:items-center">
-        <EmployeeAvatar name={fullName} presence={liveStatus?.presenceStatus ?? "offline"} size="lg" />
+        <EmployeeAvatar
+          name={fullName}
+          avatarFileId={(employee.avatar_file_id as string | null) ?? null}
+          presence={liveStatus?.presenceStatus ?? "offline"}
+          size="lg"
+        />
         <div className="min-w-0 flex-1">
           <h1 className="text-[22px] font-semibold leading-tight text-foreground">{fullName}</h1>
           <p className="mt-1 text-sm text-secondary-foreground">
@@ -295,6 +500,7 @@ export default async function EmployeeProfilePage({ params }: Params) {
             <span aria-hidden="true">·</span>
             <span>{ROLE_LABELS[employee.role as AppRole]}</span>
             <StatusBadge value={String(employee.employment_status)} domain="employee" />
+            <StatusBadge value={String(employee.account_status || "active")} domain="account_status" />
             {liveStatus ? (
               <>
                 <WorkLocationBadge value={liveStatus.workLocation} />
@@ -327,6 +533,10 @@ export default async function EmployeeProfilePage({ params }: Params) {
         canReadPrivate={canReadPrivate}
         canReadDocs={canReadDocs}
         canReadAttendance={canReadAttendance}
+        canReadIdCard={canReadIdCard}
+        canReadLetters={canReadLetters}
+        canReadLeave={canReadLeave}
+        canReadPayroll={canReadPayroll}
         isAdmin={isAdmin}
         isSelf={isSelf}
         liveStatus={liveStatus}
@@ -343,6 +553,40 @@ export default async function EmployeeProfilePage({ params }: Params) {
           canReadDocs ? (
             <Suspense fallback={<ListCardSkeleton rows={3} />}>
               <EmployeeDocumentsSection ctx={ctx} employeeId={employeeId} canVerifyDocs={canVerifyDocs} />
+            </Suspense>
+          ) : null
+        }
+        idCardSlot={
+          canReadIdCard ? (
+            <Suspense fallback={<ListCardSkeleton rows={2} />}>
+              <EmployeeIdCardSection ctx={ctx} employee={employee} isSelf={isSelf} canEditPhoto={isAdmin || isHr || isSelf} />
+            </Suspense>
+          ) : null
+        }
+        lettersSlot={
+          canReadLetters ? (
+            <Suspense fallback={<ListCardSkeleton rows={2} />}>
+              <EmployeeLettersSection ctx={ctx} employeeId={employeeId} isSelf={isSelf} />
+            </Suspense>
+          ) : null
+        }
+        leaveSlot={
+          canReadLeave ? (
+            <Suspense fallback={<ListCardSkeleton rows={3} />}>
+              <EmployeeLeaveSection ctx={ctx} employeeId={employeeId} isSelf={isSelf} />
+            </Suspense>
+          ) : null
+        }
+        payrollSlot={
+          canReadPayroll ? (
+            <Suspense fallback={<ListCardSkeleton rows={3} />}>
+              <EmployeePayrollSection
+                ctx={ctx}
+                employeeId={employeeId}
+                isSelf={isSelf}
+                canReadSalary={canReadSalary}
+                canReadPayslips={canReadPayslips}
+              />
             </Suspense>
           ) : null
         }

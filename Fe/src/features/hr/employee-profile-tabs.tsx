@@ -18,12 +18,16 @@ import { Card, CardContent, tabButtonClass } from "@/components/ui/primitives";
 
 const EMP_TABS = [
   "Overview",
-  "Attendance",
-  "Performance",
-  "Daily Reports",
-  "Documents",
   "Personal Information",
   "Lifecycle & Assets",
+  "Documents",
+  "ID Card",
+  "Letters & Policies",
+  "Attendance",
+  "Leave",
+  "Payroll & Payslips",
+  "Performance",
+  "Daily Reports",
   "Edit Employee"
 ] as const;
 type EmpTab = (typeof EMP_TABS)[number];
@@ -31,12 +35,16 @@ type EmpTab = (typeof EMP_TABS)[number];
 /** `?tab=` values, so a tab can be linked to directly. */
 const TAB_PARAMS: Record<string, EmpTab> = {
   overview: "Overview",
-  attendance: "Attendance",
-  performance: "Performance",
-  "daily-reports": "Daily Reports",
-  documents: "Documents",
   personal: "Personal Information",
   lifecycle: "Lifecycle & Assets",
+  documents: "Documents",
+  "id-card": "ID Card",
+  letters: "Letters & Policies",
+  attendance: "Attendance",
+  leave: "Leave",
+  payroll: "Payroll & Payslips",
+  performance: "Performance",
+  "daily-reports": "Daily Reports",
   edit: "Edit Employee"
 };
 
@@ -45,6 +53,10 @@ export function EmployeeProfileTabs({
   canReadPrivate,
   canReadDocs,
   canReadAttendance,
+  canReadIdCard,
+  canReadLetters,
+  canReadLeave,
+  canReadPayroll,
   isAdmin,
   isSelf,
   teamName,
@@ -54,12 +66,20 @@ export function EmployeeProfileTabs({
   documentsSlot,
   privateInfoSlot,
   lifecycleSlot,
+  idCardSlot,
+  lettersSlot,
+  leaveSlot,
+  payrollSlot,
   editSlot
 }: {
   employee: Record<string, unknown>;
   canReadPrivate: boolean;
   canReadDocs: boolean;
   canReadAttendance?: boolean;
+  canReadIdCard?: boolean;
+  canReadLetters?: boolean;
+  canReadLeave?: boolean;
+  canReadPayroll?: boolean;
   isAdmin: boolean;
   isSelf: boolean;
   teamName: string | null;
@@ -69,6 +89,10 @@ export function EmployeeProfileTabs({
   documentsSlot?: React.ReactNode;
   privateInfoSlot?: React.ReactNode;
   lifecycleSlot?: React.ReactNode;
+  idCardSlot?: React.ReactNode;
+  lettersSlot?: React.ReactNode;
+  leaveSlot?: React.ReactNode;
+  payrollSlot?: React.ReactNode;
   editSlot?: React.ReactNode;
 }) {
   const searchParams = useSearchParams();
@@ -83,6 +107,10 @@ export function EmployeeProfileTabs({
     if (t === "Attendance") return Boolean(canReadAttendance || isSelf);
     if (t === "Personal Information") return canReadPrivate;
     if (t === "Documents") return canReadDocs;
+    if (t === "ID Card") return Boolean(canReadIdCard || isSelf);
+    if (t === "Letters & Policies") return Boolean(canReadLetters || isSelf);
+    if (t === "Leave") return Boolean(canReadLeave || isSelf);
+    if (t === "Payroll & Payslips") return Boolean(canReadPayroll);
     if (t === "Lifecycle & Assets") return canReadPrivate || isSelf;
     if (t === "Edit Employee") return isAdmin;
     return true;
@@ -138,6 +166,9 @@ export function EmployeeProfileTabs({
                   </Detail>
                   <Detail label="Joining Date">{formatDate(employee.joining_date as string | null)}</Detail>
                   <Detail label="Employment Status"><StatusBadge value={String(employee.employment_status)} domain="employee" /></Detail>
+                  <Detail label="Account Access"><StatusBadge value={String(employee.account_status || "active")} domain="account_status" /></Detail>
+                  <Detail label="Employment Type">{humanizeValue(String(employee.employment_type || "permanent"))}</Detail>
+                  <Detail label="Notice Period">{String(employee.notice_period_days ?? 30)} days</Detail>
                   {liveStatus ? (
                     <>
                       <Detail label="Presence"><PresenceBadge value={liveStatus.presenceStatus} /></Detail>
@@ -187,6 +218,14 @@ export function EmployeeProfileTabs({
           ) : null}
 
           {activeTab === "Documents" ? documentsSlot ?? null : null}
+
+          {activeTab === "ID Card" ? idCardSlot ?? null : null}
+
+          {activeTab === "Letters & Policies" ? lettersSlot ?? null : null}
+
+          {activeTab === "Leave" ? leaveSlot ?? null : null}
+
+          {activeTab === "Payroll & Payslips" ? payrollSlot ?? null : null}
 
           {activeTab === "Personal Information" ? privateInfoSlot ?? null : null}
 

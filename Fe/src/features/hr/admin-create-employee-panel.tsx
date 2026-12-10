@@ -13,10 +13,14 @@ const AdminCreateEmployeeDrawer = dynamic(
 
 export function AdminCreateEmployeePanel({
   teams,
-  managers
+  managers,
+  departments,
+  designations
 }: {
   teams: Array<{ id: string; name: string }>;
   managers: Array<{ id: string; full_name: string }>;
+  departments: Array<{ id: string; name: string }>;
+  designations: Array<{ id: string; name: string }>;
 }) {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [createdCredentials, setCreatedCredentials] = React.useState<{
@@ -79,6 +83,8 @@ export function AdminCreateEmployeePanel({
           open={drawerOpen}
           teams={teams}
           managers={managers}
+          departments={departments}
+          designations={designations}
           onClose={() => setDrawerOpen(false)}
           onCreated={setCreatedCredentials}
         />

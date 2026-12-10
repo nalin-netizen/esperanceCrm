@@ -96,6 +96,49 @@ export class HrOnboardingService {
     return created;
   }
 
+  static async listDesignations(ctx: ServiceContext) {
+    requirePermission(ctx.actor, "employee:read_directory");
+    const res = await ctx.db
+      .from("designations")
+      .select("id, name, code, department_id, description, is_active, created_at")
+      .eq("is_active", true)
+      .order("name", { ascending: true })
+      .limit(200);
+    return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load designations");
+  }
+
+  static async createDesignation(
+    ctx: ServiceContext,
+    input: { name: string; code: string; departmentId?: string | null; description?: string | null }
+  ) {
+    requirePermission(ctx.actor, "onboarding:manage");
+    const name = input.name.trim();
+    const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    if (name.length < 2 || code.length < 2) {
+      throw new AppError("VALIDATION_ERROR", "Designation name and code (min 2 chars) are required.", 400);
+    }
+    const res = await ctx.db
+      .from("designations")
+      .insert({
+        name,
+        code,
+        department_id: input.departmentId || null,
+        description: input.description?.trim() || null,
+        is_active: true,
+        created_by: ctx.actor.userId
+      })
+      .select("*")
+      .single();
+    const created = unwrapSupabaseError(res, "Unable to create designation");
+    await AuditService.record(ctx, {
+      action: "hr.designation_created",
+      entityType: "designation",
+      entityId: String(created.id),
+      afterData: { name, code }
+    });
+    return created;
+  }
+
   static async convertCandidateToOnboarding(
     ctx: ServiceContext,
     candidateId: string,
@@ -354,6 +397,16 @@ export class HrOnboardingService {
       userId = authData.user.id;
     }
 
+    let matchedDepartmentId: string | null = null;
+    if (typeof ob.department === "string" && ob.department.trim()) {
+      const deptRes = await ctx.db
+        .from("departments")
+        .select("id")
+        .ilike("name", ob.department.trim())
+        .maybeSingle<{ id: string }>();
+      matchedDepartmentId = deptRes.data?.id ?? null;
+    }
+
     const dbClient = adminDb ?? ctx.db;
     const { data: profile, error: profErr } = await dbClient
       .from("profiles")
@@ -365,11 +418,13 @@ export class HrOnboardingService {
         phone: (ob.phone as string | null) ?? null,
         designation: (ob.designation as string | null) ?? null,
         department: (ob.department as string | null) ?? null,
+        department_id: matchedDepartmentId,
         role: input.role,
         team_id: input.teamId ?? null,
         reporting_manager_id: input.reportingManagerId ?? null,
         employment_type: String(ob.employment_type || "permanent"),
         employment_status: "active",
+        account_status: "password_setup_required",
         joining_date: joiningDate,
         notice_period_days: Number(draft.noticePeriodDays ?? 30) || 30,
         must_change_password: true,
