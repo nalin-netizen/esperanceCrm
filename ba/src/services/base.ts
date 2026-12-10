@@ -49,8 +49,8 @@ export function assertValidIsoTimestamp(value: string | null | undefined, label 
 }
 
 /**
- * Resolves all profile IDs belonging to the actor's team (always including the actor).
- * Used when a "team"-scoped role (e.g. manager) lists records in tables without a direct team_id column.
+ * Resolves all profile IDs belonging to the actor's commercial team (always including the actor).
+ * Matches team_id RLS scoping so cross-team commercial data never leaks.
  */
 export async function getTeamMemberIds(ctx: ServiceContext): Promise<string[]> {
   if (!ctx.actor.teamId) return [ctx.actor.userId];
@@ -60,6 +60,33 @@ export async function getTeamMemberIds(ctx: ServiceContext): Promise<string[]> {
   }
   const ids = new Set<string>((res.data ?? []).map((p) => String((p as { id: unknown }).id)));
   ids.add(ctx.actor.userId);
+  return Array.from(ids);
+}
+
+/**
+ * Resolves all non-archived employee IDs supervised by the actor via team membership
+ * OR direct reporting hierarchy (`reporting_manager_id`), always including the actor.
+ * Used for Manager execution views, work items, and daily updates across any department/role.
+ */
+export async function getManagedEmployeeIds(ctx: ServiceContext): Promise<string[]> {
+  const [teamRes, reportRes] = await Promise.all([
+    ctx.actor.teamId
+      ? ctx.db.from("profiles").select("id").eq("team_id", ctx.actor.teamId).is("archived_at", null)
+      : Promise.resolve({ data: [] as Array<{ id: unknown }>, error: null }),
+    ctx.db.from("profiles").select("id").eq("reporting_manager_id", ctx.actor.userId).is("archived_at", null)
+  ]);
+  if (teamRes.error || reportRes.error) {
+    throw new AppError(
+      "DATABASE_ERROR",
+      "Unable to resolve managed employees.",
+      500,
+      teamRes.error?.message || reportRes.error?.message
+    );
+  }
+  const ids = new Set<string>([ctx.actor.userId]);
+  for (const p of [...(teamRes.data ?? []), ...(reportRes.data ?? [])]) {
+    ids.add(String((p as { id: unknown }).id));
+  }
   return Array.from(ids);
 }
 

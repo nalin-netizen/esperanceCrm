@@ -1616,6 +1616,7 @@ export class WorkItemService {
         // Review settings belong to whoever assigned the work (or Admin), not the assignee.
         const isAssigner = row.created_by === ctx.actor.userId && row.created_by !== row.owner_id;
         const isSelfManaged = row.created_by === row.owner_id && row.owner_id === ctx.actor.userId;
+        // Admins reach this only on cards they own or assigned (getEditableRow); the 0032 guard also allows Admin.
         if (!isAssigner && !isSelfManaged && ctx.actor.role !== "admin") {
           throw new AppError("FORBIDDEN", "Only the person who assigned this work can change its review settings.", 403);
         }
@@ -1642,6 +1643,17 @@ export class WorkItemService {
     if (Object.keys(patch).length === 0) {
       const [same] = await this.hydrate(ctx, [row]);
       return same!;
+    }
+    // The reviewer decides on exactly what was submitted (also enforced by the 0032 guard).
+    if (row.review_required && row.review_status === "submitted") {
+      const frozen = ["title", "description", "checklist", "attachment_ids", "acceptance_criteria"];
+      if (frozen.some((k) => k in patch)) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "This work is waiting for review and can't be changed until the reviewer decides.",
+          400
+        );
+      }
     }
     const saved = await this.writeVersioned(ctx, row, input.expectedVersion, patch);
     for (const e of events) await this.recordEvent(ctx, String(row.id), e);
@@ -1703,6 +1715,9 @@ export class WorkItemService {
     if (Boolean(row.archived_at) === archived) {
       const [same] = await this.hydrate(ctx, [row]);
       return same!;
+    }
+    if (archived && row.review_required && row.review_status === "submitted") {
+      throw new AppError("VALIDATION_ERROR", "This work is waiting for review and can't be archived until the reviewer decides.", 400);
     }
     const patch: Row = { archived_at: archived ? new Date().toISOString() : null };
     if (!archived) patch.position = await this.nextPosition(ctx, String(row.owner_id), row.list_key as WorkItemListKey);

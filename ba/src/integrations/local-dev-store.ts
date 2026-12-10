@@ -788,8 +788,8 @@ export function resolveLocalDevActorFromCookie(cookieVal: string | undefined): A
 }
 
 
-/** Mirror of trg_work_items_review_guard (migration 0031) for direct writes. */
-function devWorkReviewGuard(next: Row, prev: Row | null): { message: string; code: string } | null {
+/** Mirror of trg_work_items_review_guard (migrations 0031 + 0032) for direct writes. */
+function devWorkReviewGuard(next: Row, prev: Row | null, actorId: string | null = null): { message: string; code: string } | null {
   if (!prev) {
     next.review_required = Boolean(next.review_required);
     next.review_status = next.review_required ? "pending_submission" : "not_required";
@@ -799,12 +799,32 @@ function devWorkReviewGuard(next: Row, prev: Row | null): { message: string; cod
     if (next.review_required && next.list_key === "done") {
       return { message: "Work that needs review cannot be created as done.", code: "23514" };
     }
+    if (next.review_required && next.reviewer_id && next.reviewer_id === next.owner_id) {
+      return { message: "The reviewer can't be the person doing the work.", code: "23514" };
+    }
     return null;
   }
   for (const col of ["review_status", "submission_version", "approved_by", "approved_at"]) {
     if ((next[col] ?? null) !== (prev[col] ?? null)) {
       return { message: "Review status can only change through submit / review actions.", code: "42501" };
     }
+  }
+  if (actorId) {
+    const actor = (devTables.profiles ?? []).find((p) => p.id === actorId);
+    const settingsChanged =
+      Boolean(next.review_required) !== Boolean(prev.review_required) || (next.reviewer_id ?? null) !== (prev.reviewer_id ?? null);
+    if (settingsChanged && actorId !== prev.created_by && actor?.role !== "admin") {
+      return { message: "Only the person who assigned this work can change its review settings.", code: "42501" };
+    }
+    if (prev.review_required && prev.review_status === "submitted") {
+      const frozen = ["reviewer_id", "title", "description", "checklist", "attachment_ids", "acceptance_criteria", "list_key", "archived_at"];
+      if (frozen.some((k) => JSON.stringify(next[k] ?? null) !== JSON.stringify(prev[k] ?? null))) {
+        return { message: "This work is waiting for review and can't be changed until the reviewer decides.", code: "23514" };
+      }
+    }
+  }
+  if (next.review_required && next.reviewer_id && next.reviewer_id === next.owner_id) {
+    return { message: "The reviewer can't be the person doing the work.", code: "23514" };
   }
   if (Boolean(next.review_required) !== Boolean(prev.review_required)) {
     if (Number(prev.submission_version ?? 0) > 0) {
@@ -877,6 +897,10 @@ function devWorkReviewRpc(fnName: string, params: Record<string, unknown>, actor
     }
     const open = (Array.isArray(item.checklist) ? (item.checklist as Array<{ done?: boolean }>) : []).filter((c) => !c.done).length;
     if (open > 0) return devRpcError(`Complete all ${open} open checklist item(s) before submitting.`, "23514");
+    const files = Array.isArray(params.p_attachment_ids) ? (params.p_attachment_ids as unknown[]).map(String) : [];
+    if (files.some((f) => !(devTables.files ?? []).some((x) => x.id === f && x.owner_id === actorId))) {
+      return devRpcError("You can only attach files you uploaded.", "42501");
+    }
     const sub = {
       id: crypto.randomUUID(),
       work_item_id: item.id,
@@ -902,6 +926,20 @@ function devWorkReviewRpc(fnName: string, params: Record<string, unknown>, actor
     });
     activity(`Submitted version ${sub.version} for review`);
     notify(item.reviewer_id, "work.submitted", "Work submitted for review", `"${String(item.title)}" (version ${sub.version}) is waiting for your review.`);
+    (devTables.audit_log ??= []).push({
+      id: crypto.randomUUID(),
+      actor_id: actorId,
+      actor_role: actor.role,
+      action: "work.review_submitted",
+      entity_type: "work_item",
+      entity_id: item.id,
+      reason: sub.note,
+      before_data: null,
+      after_data: { version: sub.version, attachments: files.length },
+      ip_address: null,
+      user_agent: null,
+      created_at: now
+    });
     return { data: sub, error: null };
   }
 
@@ -1077,7 +1115,7 @@ export function createLocalDevSupabaseShim(actorId: string | null = null): Supab
         for (const row of matched) {
           if (tableName === "work_items") {
             const next = { ...row, ...(mutationPayload as Row) };
-            const guardError = devWorkReviewGuard(next, row);
+            const guardError = devWorkReviewGuard(next, row, actorId);
             if (guardError) return { data: null, error: guardError, count: 0 };
             Object.assign(row, next, { updated_at: nowIso() });
             continue;

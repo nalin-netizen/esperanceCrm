@@ -19,8 +19,10 @@ import {
 } from "lucide-react";
 import {
   aggregateDealsByStage,
+  canPerform,
   formatDateTime,
   formatInrFromPaise,
+  getManagedEmployeeIds,
   HRService,
   KPIService,
   LeadService,
@@ -28,6 +30,7 @@ import {
   ROLE_SHORT_LABELS,
   TransferService,
   toIstDateString,
+  WorkItemService,
   type AppRole,
   type DealStageAggregate,
   routes,
@@ -618,55 +621,185 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
   // 6. MANAGER COMMAND CENTER (Team performance, approvals & coaching)
   // --------------------------------------------------------------------------
   if (role === "manager") {
-    const headCount = (table: string) => ctx.db.from(table).select("id", { count: "exact", head: true });
-    const [stats, pendingApprovalsRes, updatesSubmittedRes, teamMembersRes] = await Promise.all([
+    const memberIds = await getManagedEmployeeIds(ctx);
+    const reportIds = memberIds.filter((id) => id !== ctx.actor.userId);
+    const scopeIds = reportIds.length > 0 ? reportIds : [ctx.actor.userId];
+    const [
+      stats,
+      teamProfilesRes,
+      pendingTransfersPage,
+      updatesSubmittedRes,
+      teamWorkRes,
+      reviewQueue
+    ] = await Promise.all([
       KPIService.getSalesWorkStats(ctx),
-      headCount("client_transfers").eq("status", "pending_approval"),
-      headCount("daily_updates").eq("work_date", todayIst).neq("status", "not_submitted"),
-      headCount("profiles").in("role", ["sdr", "bdm", "sales"]).eq("employment_status", "active")
+      ctx.db
+        .from("profiles")
+        .select("id, full_name, employee_code, role, designation, department, employment_status")
+        .in("id", scopeIds)
+        .in("employment_status", ["active", "on_notice"])
+        .is("archived_at", null)
+        .order("full_name", { ascending: true }),
+      TransferService.listTransfersPage(ctx, { view: "pending_approval", pageSize: 1 }).catch(() => ({ total: 0 })),
+      ctx.db
+        .from("daily_updates")
+        .select("user_id, status")
+        .in("user_id", scopeIds)
+        .eq("work_date", todayIst)
+        .neq("status", "not_submitted"),
+      ctx.db
+        .from("work_items")
+        .select("id, owner_id, list_key, due_date, review_status")
+        .in("owner_id", memberIds)
+        .is("archived_at", null)
+        .neq("list_key", "done")
+        .limit(500),
+      WorkItemService.listReviewQueue(ctx, { scope: "mine", status: "submitted" }).catch(() => [])
     ]);
 
     const pipeline = summarizePipeline(stats.dealStages ?? []);
-    const pendingApprovals = pendingApprovalsRes.count ?? 0;
-    const updatesSubmitted = updatesSubmittedRes.count ?? 0;
-    const teamMembers = teamMembersRes.count ?? 0;
-    const compliancePct = teamMembers > 0 ? Math.min(100, Math.round((updatesSubmitted / teamMembers) * 100)) : 0;
+    const teamProfiles = (teamProfilesRes.data ?? []) as Array<{
+      id: string;
+      full_name: string;
+      employee_code: string | null;
+      role: string;
+      designation: string | null;
+      department: string | null;
+      employment_status: string;
+    }>;
+    const reportCount = reportIds.length > 0 ? teamProfiles.length : 0;
+    const submittedUserIds = new Set((updatesSubmittedRes.data ?? []).map((u) => String(u.user_id)));
+    const updatesSubmitted = submittedUserIds.size;
+    const teamDenom = reportCount > 0 ? reportCount : 1;
+    const compliancePct = Math.min(100, Math.round((updatesSubmitted / teamDenom) * 100));
+    const pendingApprovals = pendingTransfersPage.total ?? 0;
+    const workItems = (teamWorkRes.data ?? []) as Array<{
+      id: string;
+      owner_id: string;
+      list_key: string;
+      due_date: string | null;
+      review_status: string | null;
+    }>;
+    const overdueWorkCount = workItems.filter((w) => w.due_date && w.due_date < todayIst).length;
+    const pendingReviewCount = reviewQueue.length;
+    const hasCommercial = canPerform(ctx.actor, "deal:read");
 
     return (
       <div className="space-y-6">
         <PageHeader
           title="Team Manager Workspace"
-          description="Approve team transfers, monitor daily reporting compliance, and coach target attainment."
+          description="Manage your assigned team and direct reports, review submitted work, track deadlines, and coach KPI performance."
           actions={
             <>
-              <ButtonLink href="/transfers" size="sm">Approve Transfers ({pendingApprovals})</ButtonLink>
+              <ButtonLink href="/reviews" size="sm">Review Queue ({pendingReviewCount})</ButtonLink>
+              <ButtonLink href="/board" variant="outline" size="sm">Team Board</ButtonLink>
+              <ButtonLink href="/transfers" variant="outline" size="sm">Transfers ({pendingApprovals})</ButtonLink>
               <ButtonLink href="/performance" variant="outline" size="sm">Team KPIs</ButtonLink>
               <ButtonLink href="/daily-updates" variant="outline" size="sm">Daily Updates</ButtonLink>
             </>
           }
         />
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPICard href="/performance" label="Team Calls Logged" value={stats.callsCompleted} sublabel={`${stats.callConnectionRate}% connection rate`} icon={<PhoneCall className="h-4 w-4" />} />
-          <KPICard href="/transfers" label="Pending Approvals" value={pendingApprovals} sublabel="Transfers awaiting review" icon={<ArrowLeftRight className="h-4 w-4" />} />
-          <KPICard href="/deals" label="Team Open Pipeline" value={formatInrFromPaise(pipeline.openPipelinePaise)} sublabel={`${pipeline.openDealCount} active deals`} icon={<Briefcase className="h-4 w-4" />} />
-          <KPICard href="/daily-updates" label="Daily Update Compliance" value={`${compliancePct}%`} kpiInput={{ actual: compliancePct, target: 100, direction: "compliance_percentage" }} sublabel={`${updatesSubmitted} of ${teamMembers} submitted`} icon={<ClipboardCheck className="h-4 w-4" />} />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <KPICard href="/employees" label="Assigned Reports" value={reportCount} sublabel={ctx.actor.teamId ? "Team & direct reports" : "Direct reports"} icon={<Users className="h-4 w-4" />} />
+          <KPICard href="/reviews" label="Pending Reviews" value={pendingReviewCount} sublabel="Submissions awaiting your sign-off" icon={<CheckCircle2 className="h-4 w-4" />} />
+          <KPICard href="/board" label="Open Team Tasks" value={workItems.length} sublabel={`${overdueWorkCount} overdue`} icon={<AlertCircle className="h-4 w-4" />} />
+          <KPICard href="/daily-updates" label="Daily Update Compliance" value={`${compliancePct}%`} kpiInput={{ actual: compliancePct, target: 100, direction: "compliance_percentage" }} sublabel={`${updatesSubmitted} of ${teamDenom} submitted`} icon={<ClipboardCheck className="h-4 w-4" />} />
+          <KPICard
+            href={hasCommercial ? "/deals" : "/transfers"}
+            label={hasCommercial ? "Team Open Pipeline" : "Pending Transfers"}
+            value={hasCommercial ? formatInrFromPaise(pipeline.openPipelinePaise) : pendingApprovals}
+            sublabel={hasCommercial ? `${pipeline.openDealCount} active · ${pendingApprovals} transfers` : "Transfers awaiting review"}
+            icon={<Briefcase className="h-4 w-4" />}
+          />
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card>
             <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Team Pipeline Stage Distribution</CardTitle>
-              <Link href="/deals" className="text-xs font-medium text-primary hover:underline">Deal Board</Link>
+              <CardTitle>Team Members & Execution</CardTitle>
+              <Link href="/performance" className="text-xs font-medium text-primary hover:underline">Team Performance</Link>
             </CardHeader>
-            <CardContent>
-              <EosBarChart data={pipeline.stages} xKey="stage" yKey="count" seriesLabel="Deals" colorMode="semantic" showLegend />
+            <CardContent className="divide-y divide-border p-0">
+              {teamProfiles.length === 0 || (reportCount === 0 && teamProfiles[0]?.id === ctx.actor.userId) ? (
+                <p className="p-5 text-xs text-muted-foreground">No direct reports assigned yet. Admins can assign direct reports from Admin → Managers.</p>
+              ) : (
+                teamProfiles.map((member) => {
+                  const memberTasks = workItems.filter((w) => w.owner_id === member.id);
+                  const memberOverdue = memberTasks.filter((w) => w.due_date && w.due_date < todayIst).length;
+                  const memberReview = memberTasks.filter((w) => w.review_status === "submitted").length;
+                  const updatedToday = submittedUserIds.has(member.id);
+                  return (
+                    <div key={member.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs">
+                      <div className="min-w-0">
+                        <Link href={routes.employee({ id: member.id, code: member.employee_code })} className="font-medium text-foreground hover:underline">
+                          {member.full_name}
+                        </Link>
+                        <p className="text-muted-foreground">
+                          {member.designation || ROLE_SHORT_LABELS[member.role as AppRole] || member.role}
+                          {member.department ? ` · ${member.department}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="rounded bg-muted px-2 py-0.5 tabular-nums">{memberTasks.length} open</span>
+                        {memberOverdue > 0 ? <span className="rounded bg-[var(--danger-bg)] px-2 py-0.5 tabular-nums text-[var(--danger)]">{memberOverdue} overdue</span> : null}
+                        {memberReview > 0 ? <span className="rounded bg-[var(--warning-bg)] px-2 py-0.5 tabular-nums text-[var(--warning)]">{memberReview} to review</span> : null}
+                        <StatusBadge value={updatedToday ? "submitted_on_time" : "not_submitted"} domain="daily_update" />
+                        <Link href={`/board?employee=${member.id}`} className="font-medium text-primary hover:underline">Board</Link>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </CardContent>
           </Card>
 
           <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle>Work Awaiting Your Review</CardTitle>
+              <Link href="/reviews" className="text-xs font-medium text-primary hover:underline">Open Review Queue</Link>
+            </CardHeader>
+            <CardContent className="divide-y divide-border p-0">
+              {reviewQueue.length === 0 ? (
+                <p className="p-5 text-xs text-muted-foreground">All team work submissions are up to date.</p>
+              ) : (
+                reviewQueue.slice(0, 6).map((entry) => (
+                  <Link key={entry.item.id} href={`/board?card=${entry.item.id}`} className="flex items-center justify-between gap-3 px-5 py-3 text-xs hover:bg-muted/60">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">{entry.item.title}</p>
+                      <p className="text-muted-foreground">
+                        {entry.ownerName} · v{entry.item.submissionVersion}
+                        {entry.submittedAt ? ` · ${formatDateTime(entry.submittedAt)}` : ""}
+                      </p>
+                    </div>
+                    <StatusBadge value="pending_approval" domain="transfer" />
+                  </Link>
+                ))
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          {hasCommercial ? (
+            <Card className="lg:col-span-2">
+              <CardHeader className="flex flex-row items-center justify-between">
+                <CardTitle>Team Pipeline Stage Distribution</CardTitle>
+                <Link href="/deals" className="text-xs font-medium text-primary hover:underline">Deal Board</Link>
+              </CardHeader>
+              <CardContent>
+                <EosBarChart data={pipeline.stages} xKey="stage" yKey="count" seriesLabel="Deals" colorMode="semantic" showLegend />
+              </CardContent>
+            </Card>
+          ) : null}
+
+          <Card className={hasCommercial ? "" : "lg:col-span-3"}>
             <CardHeader><CardTitle>Coaching & Approvals</CardTitle></CardHeader>
             <CardContent className="space-y-3 text-xs">
+              <Link href="/reviews" className="flex items-center justify-between rounded-[6px] border border-border px-3 py-2.5 hover:bg-muted">
+                <span className="flex items-center gap-2 text-foreground"><CheckCircle2 className="h-4 w-4 text-primary" /> Work Submissions Queue</span>
+                <span className="tabular-nums font-semibold">{pendingReviewCount}</span>
+              </Link>
               <Link href="/transfers" className="flex items-center justify-between rounded-[6px] border border-border px-3 py-2.5 hover:bg-muted">
                 <span className="flex items-center gap-2 text-foreground"><AlertCircle className="h-4 w-4 text-[var(--warning)]" /> Pending Transfer Approvals</span>
                 <span className="tabular-nums font-semibold">{pendingApprovals}</span>
@@ -675,10 +808,12 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
                 <span className="flex items-center gap-2 text-foreground"><ClipboardCheck className="h-4 w-4 text-[var(--info)]" /> Review Daily Updates</span>
                 <span className="tabular-nums font-semibold">{compliancePct}%</span>
               </Link>
-              <Link href="/performance" className="flex items-center justify-between rounded-[6px] border border-border px-3 py-2.5 hover:bg-muted">
-                <span className="flex items-center gap-2 text-foreground"><Target className="h-4 w-4 text-primary" /> Won Deal Value</span>
-                <span className="tabular-nums font-semibold">{formatInrFromPaise(pipeline.wonValuePaise)}</span>
-              </Link>
+              {hasCommercial ? (
+                <Link href="/performance" className="flex items-center justify-between rounded-[6px] border border-border px-3 py-2.5 hover:bg-muted">
+                  <span className="flex items-center gap-2 text-foreground"><Target className="h-4 w-4 text-primary" /> Won Deal Value</span>
+                  <span className="tabular-nums font-semibold">{formatInrFromPaise(pipeline.wonValuePaise)}</span>
+                </Link>
+              ) : null}
               <ProgressBar value={compliancePct} label="Team Reporting Progress" />
             </CardContent>
           </Card>
@@ -696,6 +831,34 @@ export async function RoleDashboardView({ ctx }: { ctx: ServiceContext }) {
         >
           <AdminOperationsFeed ctx={ctx} />
         </Suspense>
+      </div>
+    );
+  }
+
+  // Fallback safeguard for any non-admin role so org-wide Admin telemetry is never exposed outside Admin.
+  if (role !== "admin") {
+    const items = await WorkItemService.listMine(ctx).catch(() => []);
+    const summary = WorkItemService.summarize(items, todayIst);
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="My Execution Overview"
+          description="Your active work queue, review status, daily updates, and performance progress."
+          actions={
+            <>
+              <ButtonLink href="/workspace" size="sm">Open Workspace</ButtonLink>
+              <ButtonLink href="/board" variant="outline" size="sm">Board</ButtonLink>
+              <ButtonLink href="/daily-updates" variant="outline" size="sm">Daily Update</ButtonLink>
+              <ButtonLink href="/my-performance" variant="outline" size="sm">My Performance</ButtonLink>
+            </>
+          }
+        />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <KPICard href="/board?due=today" label="Due Today" value={summary.dueToday} sublabel={`${summary.overdue} overdue`} />
+          <KPICard href="/board" label="In Progress" value={summary.inProgress} sublabel="Active board cards" />
+          <KPICard href="/inbox" label="Inbox Tasks" value={summary.inbox} sublabel={`${summary.incomingAssignments} assigned to you`} />
+          <KPICard href="/board" label="Completed (7d)" value={summary.completedLast7Days} sublabel="Closed work items" />
+        </div>
       </div>
     );
   }
@@ -905,11 +1068,10 @@ async function AdminOperationsFeed({ ctx }: { ctx: ServiceContext }) {
     .order("scheduled_at", { ascending: true })
     .limit(5);
 
-  if (isTeamManager && ctx.actor.teamId) {
-    handoverQ.eq("team_id", ctx.actor.teamId);
-    const membersRes = await ctx.db.from("profiles").select("id").eq("team_id", ctx.actor.teamId);
-    const memberIds = (membersRes.data ?? []).map((m) => String(m.id));
-    if (!memberIds.includes(ctx.actor.userId)) memberIds.push(ctx.actor.userId);
+  if (isTeamManager) {
+    const memberIds = await getManagedEmployeeIds(ctx);
+    if (ctx.actor.teamId) handoverQ.eq("team_id", ctx.actor.teamId);
+    else handoverQ.in("current_handler_id", memberIds);
     meetingsQ.in("organizer_id", memberIds);
   }
 

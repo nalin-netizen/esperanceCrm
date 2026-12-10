@@ -229,6 +229,57 @@ describe("Work review flow (assign → submit → changes → resubmit → appro
     expect(done.error?.message).toMatch(/approval/);
   });
 
+  it("stops the assignee bypassing review with direct writes and freezes submitted work (0032)", async () => {
+    const sdrCtx = ctxFor(SDR);
+    const item = await assignForReview("Hardening check");
+    const raw = createLocalDevSupabaseShim(SDR.userId);
+
+    // Assignee can't switch review off or pick their own reviewer with a raw table write.
+    const off = await raw.from("work_items").update({ review_required: false, reviewer_id: null }).eq("id", item.id).select("*").maybeSingle();
+    expect(off.error?.code).toBe("42501");
+    const swap = await raw.from("work_items").update({ reviewer_id: BDM.userId }).eq("id", item.id).select("*").maybeSingle();
+    expect(swap.error?.message).toMatch(/assigned this work/);
+
+    // Only own files can be attached to a submission.
+    await expectAppError(
+      WorkItemService.submitForReview(sdrCtx, item.id, {
+        expectedSubmissionVersion: 0,
+        attachmentIds: ["33333333-3333-4333-8333-333333333333"]
+      }),
+      "FORBIDDEN",
+      /files you uploaded/
+    );
+
+    const auditBefore = await raw.from("audit_log").select("id").eq("entity_id", item.id).eq("action", "work.review_submitted");
+    const submitted = await WorkItemService.submitForReview(sdrCtx, item.id, { expectedSubmissionVersion: 0 });
+    const auditAfter = await raw.from("audit_log").select("id").eq("entity_id", item.id).eq("action", "work.review_submitted");
+    expect((auditAfter.data ?? []).length).toBe((auditBefore.data ?? []).length + 1);
+
+    // While waiting for review the work can't be edited or archived, through the service or directly.
+    await expectAppError(
+      WorkItemService.update(sdrCtx, item.id, { expectedVersion: submitted.version, title: "Changed after submit" }),
+      "VALIDATION_ERROR",
+      /waiting for review/
+    );
+    await expectAppError(WorkItemService.setArchived(sdrCtx, item.id, true), "VALIDATION_ERROR", /waiting for review/);
+    const sneak = await raw.from("work_items").update({ description: "swapped content" }).eq("id", item.id).select("*").maybeSingle();
+    expect(sneak.error?.message).toMatch(/waiting for review/);
+    // The assigner can't swap the reviewer mid-review either.
+    const mgrRaw = createLocalDevSupabaseShim(MANAGER.userId);
+    const mgrSwap = await mgrRaw.from("work_items").update({ reviewer_id: BDM.userId }).eq("id", item.id).select("*").maybeSingle();
+    expect(mgrSwap.error?.message).toMatch(/waiting for review/);
+
+    // After a decision the assignee can work on it again.
+    await WorkItemService.decideReview(ctxFor(MANAGER), item.id, {
+      version: 1,
+      decision: "changes_requested",
+      feedback: "Please tighten the second paragraph."
+    });
+    const latest = await WorkItemService.getVisible(sdrCtx, item.id);
+    const edited = await WorkItemService.update(sdrCtx, item.id, { expectedVersion: latest.version, description: "Tightened" });
+    expect(edited.description).toBe("Tightened");
+  });
+
   it("treats a non-review task exactly as before", async () => {
     const sdrCtx = ctxFor(SDR);
     const plain = await WorkItemService.create(sdrCtx, { title: "Plain task", listKey: "todo" });

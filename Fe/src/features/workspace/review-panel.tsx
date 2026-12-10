@@ -56,7 +56,10 @@ export function ReviewPanel({
   const isReviewer = item.reviewerId === currentUserId;
   const isAssigner = item.createdBy === currentUserId && item.createdBy !== item.ownerId;
   const selfManaged = item.createdBy === item.ownerId && isOwner;
-  const canManageSettings = !archived && (isAssigner || selfManaged || isAdmin) && item.reviewStatus !== "submitted";
+  // The server only lets the owner or assigner edit a card, so Admin gets the settings on those cards only.
+  const canEditCard = isOwner || item.createdBy === currentUserId;
+  const canManageSettings =
+    !archived && (isAssigner || selfManaged || (isAdmin && canEditCard)) && item.reviewStatus !== "submitted";
   const canSubmit =
     !archived && isOwner && item.reviewRequired && (item.reviewStatus === "pending_submission" || item.reviewStatus === "changes_requested");
   const canDecide = !archived && item.reviewStatus === "submitted" && !isOwner && (isReviewer || isAdmin);
