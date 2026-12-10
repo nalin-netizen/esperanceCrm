@@ -26,7 +26,8 @@ export default async function BoardPage({
     WorkItemService.listAuthorizedCalendarEmployees(ctx)
   ]);
 
-  const card = firstParam(params.card);
+  // `item` is the link format used by review notifications (migration 0031).
+  const card = firstParam(params.card) ?? firstParam(params.item);
   const due = firstParam(params.due) as DueFilter | undefined;
 
   return (

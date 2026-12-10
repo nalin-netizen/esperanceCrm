@@ -146,3 +146,51 @@ export async function deleteWorkItemCommentAction(commentId: string) {
     return true;
   });
 }
+
+// ------------------------------------------------------------ review flow
+// Submit / decide go through Postgres functions (migration 0031) that check
+// owner / reviewer / Admin and lock the row, so a double click or two
+// reviewers can never record two decisions for one submitted version.
+
+function revalidateReviews() {
+  revalidateWorkspace();
+  revalidatePath("/reviews");
+  revalidatePath("/notifications");
+}
+
+export async function submitWorkForReviewAction(
+  itemId: string,
+  payload: { expectedSubmissionVersion: number; note?: string | null; attachmentIds?: string[] }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.submitForReview(ctx, itemId, payload);
+    revalidateReviews();
+    return item;
+  });
+}
+
+export async function decideWorkReviewAction(
+  itemId: string,
+  payload: {
+    version: number;
+    decision: "approved" | "changes_requested" | "rejected";
+    feedback?: string | null;
+    rating?: number | null;
+    revisionDueDate?: string | null;
+  }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const item = await WorkItemService.decideReview(ctx, itemId, payload);
+    revalidateReviews();
+    return item;
+  });
+}
+
+export async function getWorkItemSubmissionsAction(itemId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    return WorkItemService.listSubmissions(ctx, itemId);
+  });
+}

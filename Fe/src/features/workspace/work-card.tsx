@@ -8,6 +8,7 @@ import { Badge, BADGE_TONE_CLASSES } from "@/components/ui/primitives";
 import { PriorityBadge } from "@/components/shared/semantic-badges";
 import { cn } from "@/lib/utils";
 import { DUE_TONE, dueState, formatDue } from "./shared";
+import { REVIEW_STATUS_META } from "./review-panel";
 
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/);
@@ -52,6 +53,7 @@ export function WorkCard({
     item.attachments.length > 0 ||
     Boolean(item.relatedRecordLabel) ||
     Boolean(item.assignedByName) ||
+    item.reviewRequired ||
     item.isPrivate;
 
   return (
@@ -90,6 +92,16 @@ export function WorkCard({
         <span className="mt-2.5 flex flex-wrap items-center gap-1.5">
           {item.priority !== "none" ? (
             <PriorityBadge priority={item.priority} className="min-h-[22px] px-1.5 py-0.5 text-[11px]" />
+          ) : null}
+
+          {item.reviewRequired && item.reviewStatus !== "pending_submission" ? (
+            <Badge
+              tone={REVIEW_STATUS_META[item.reviewStatus].tone}
+              className="min-h-[22px] px-1.5 py-0.5 text-[11px]"
+              data-testid="card-review-status"
+            >
+              {REVIEW_STATUS_META[item.reviewStatus].label}
+            </Badge>
           ) : null}
 
           {visibleTags.map((tag) => (

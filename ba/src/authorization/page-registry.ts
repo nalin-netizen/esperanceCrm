@@ -37,6 +37,7 @@ export const PAGE_REGISTRY: PageDefinition[] = [
   { path: "/inbox", label: "Inbox", module: "workspace", anyOf: [] },
   { path: "/planner", label: "Planner", module: "workspace", anyOf: [] },
   { path: "/board", label: "My Work", module: "workspace", anyOf: [] },
+  { path: "/reviews", label: "Reviews", module: "workspace", anyOf: [] },
   { path: "/notifications", label: "Notifications", module: "workspace", anyOf: [] },
   { path: "/my-attendance", label: "My Attendance", module: "workspace", anyOf: [r("attendance:self")] },
   { path: "/my-hr", label: "My HR", module: "workspace", anyOf: [r("payslip:read")] },

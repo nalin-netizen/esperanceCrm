@@ -67,7 +67,7 @@ async function resolveServiceContext(): Promise<ServiceContext | null> {
     const devCookie = cookieStore.get("eos_dev_session")?.value;
     const actor = resolveLocalDevActorFromCookie(devCookie);
     if (!actor) return null;
-    return { actor, db: createLocalDevSupabaseShim() };
+    return { actor, db: createLocalDevSupabaseShim(actor.userId) };
   }
   const authClient = await createServerAuthSupabaseClient();
   if (!authClient) return null;

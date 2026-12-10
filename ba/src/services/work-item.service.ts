@@ -6,7 +6,9 @@ import {
   PLANNER_CATEGORIES,
   createWorkItemSchema,
   moveWorkItemSchema,
+  submitWorkForReviewSchema,
   updateWorkItemSchema,
+  workReviewDecisionSchema,
   updateWorkspacePreferencesSchema,
   workItemCommentSchema,
   type PlannerCategory,
@@ -90,6 +92,56 @@ export interface WorkItem {
   createdAt: string;
   updatedAt: string;
   commentCount: number;
+  workType: string;
+  acceptanceCriteria: string | null;
+  estimatedMinutes: number | null;
+  reviewRequired: boolean;
+  reviewerId: string | null;
+  reviewerName: string | null;
+  reviewStatus: WorkReviewStatus;
+  submissionVersion: number;
+  approvedBy: string | null;
+  approvedAt: string | null;
+}
+
+export type WorkReviewStatus =
+  | "not_required"
+  | "pending_submission"
+  | "submitted"
+  | "changes_requested"
+  | "approved"
+  | "rejected";
+
+export const WORK_REVIEW_STATUS_LABELS: Record<WorkReviewStatus, string> = {
+  not_required: "No review",
+  pending_submission: "Not submitted",
+  submitted: "Pending review",
+  changes_requested: "Changes requested",
+  approved: "Approved",
+  rejected: "Rejected"
+};
+
+export interface WorkItemSubmission {
+  id: string;
+  version: number;
+  submittedBy: string;
+  submittedByName: string;
+  note: string | null;
+  attachmentIds: string[];
+  submittedAt: string;
+  decision: "pending" | "approved" | "changes_requested" | "rejected";
+  decidedBy: string | null;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  feedback: string | null;
+  rating: number | null;
+  revisionDueDate: string | null;
+}
+
+export interface WorkReviewQueueEntry {
+  item: WorkItem;
+  ownerName: string;
+  submittedAt: string | null;
 }
 
 export interface WorkItemActivityEntry {
@@ -217,7 +269,17 @@ function mapRow(
     version: Number(row.version ?? 1),
     createdAt: String(row.created_at ?? ""),
     updatedAt: String(row.updated_at ?? ""),
-    commentCount: commentCounts.get(String(row.id)) ?? 0
+    commentCount: commentCounts.get(String(row.id)) ?? 0,
+    workType: String(row.work_type ?? "general"),
+    acceptanceCriteria: (row.acceptance_criteria as string | null) ?? null,
+    estimatedMinutes: row.estimated_minutes == null ? null : Number(row.estimated_minutes),
+    reviewRequired: Boolean(row.review_required),
+    reviewerId: (row.reviewer_id as string | null) ?? null,
+    reviewerName: row.reviewer_id ? names.get(String(row.reviewer_id)) ?? "Reviewer" : null,
+    reviewStatus: ((row.review_status as WorkReviewStatus | undefined) ?? "not_required"),
+    submissionVersion: Number(row.submission_version ?? 0),
+    approvedBy: (row.approved_by as string | null) ?? null,
+    approvedAt: (row.approved_at as string | null) ?? null
   };
 }
 
@@ -305,7 +367,12 @@ export class WorkItemService {
   private static async hydrate(ctx: ServiceContext, rows: Row[]): Promise<WorkItem[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => String(r.id));
-    const creatorIds = [...new Set(rows.filter((r) => r.created_by !== r.owner_id).map((r) => String(r.created_by)))];
+    const creatorIds = [
+      ...new Set([
+        ...rows.filter((r) => r.created_by !== r.owner_id).map((r) => String(r.created_by)),
+        ...rows.filter((r) => r.reviewer_id).map((r) => String(r.reviewer_id))
+      ])
+    ];
     const allTagIds = [
       ...new Set(rows.flatMap((r) => (Array.isArray(r.tag_ids) ? (r.tag_ids as unknown[]).map(String) : [])))
     ];
@@ -462,6 +529,7 @@ export class WorkItemService {
       row &&
       (row.owner_id === ctx.actor.userId ||
         row.created_by === ctx.actor.userId ||
+        row.reviewer_id === ctx.actor.userId ||
         (!row.is_private && (ctx.actor.role === "admin" || ctx.actor.role === "ops_manager")));
     if (res.error || !row || !visible) throw new AppError("NOT_FOUND", "This card no longer exists or you can't open it.", 404);
     const [item] = await this.hydrate(ctx, [row]);
@@ -1321,6 +1389,9 @@ export class WorkItemService {
     const assigning = ownerId !== ctx.actor.userId;
     const assignee = assigning ? await this.assertCanAssignTo(ctx, ownerId) : null;
     const position = await this.nextPosition(ctx, ownerId, input.listKey);
+    const reviewer = input.reviewRequired && input.reviewerId
+      ? await this.assertValidReviewer(ctx, input.reviewerId, ownerId)
+      : null;
 
     const effectiveDueDate = input.dueDate ?? input.startDate ?? null;
     const effectiveStartDate = input.startDate ?? null;
@@ -1350,6 +1421,11 @@ export class WorkItemService {
         checklist: [],
         related_entity_type: input.relatedEntityType ?? null,
         related_entity_id: input.relatedEntityId ?? null,
+        work_type: input.workType ?? "general",
+        acceptance_criteria: input.acceptanceCriteria?.trim() ? input.acceptanceCriteria.trim() : null,
+        estimated_minutes: input.estimatedMinutes ?? null,
+        review_required: Boolean(reviewer),
+        reviewer_id: reviewer ? reviewer.id : null,
         completed_at: input.listKey === "done" ? new Date().toISOString() : null,
         archived_at: null,
         version: 1
@@ -1368,7 +1444,12 @@ export class WorkItemService {
         action: "work_item.assigned",
         entityType: "work_item",
         entityId: itemId,
-        afterData: { owner_id: ownerId, title: input.title }
+        afterData: {
+          owner_id: ownerId,
+          title: input.title,
+          work_type: input.workType ?? "general",
+          reviewer_id: reviewer?.id ?? null
+        }
       });
       await NotificationService.dispatch(ctx, {
         recipientId: ownerId,
@@ -1382,7 +1463,11 @@ export class WorkItemService {
         entityId: itemId,
         actionPath: input.itemKind === "event" ? `/planner?card=${itemId}` : `/board?card=${itemId}`
       }).catch(() => undefined);
-    } else {
+    }
+    if (reviewer) {
+      await this.recordEvent(ctx, itemId, `Review required: ${reviewer.fullName} will review this work.`);
+    }
+    if (!assigning) {
       await this.recordEvent(
         ctx,
         itemId,
@@ -1508,6 +1593,52 @@ export class WorkItemService {
       events.push("Checklist updated.");
     }
 
+    if (input.workType !== undefined && input.workType !== row.work_type) {
+      patch.work_type = input.workType;
+      events.push(`Work type set to ${input.workType.replace(/_/g, " ")}.`);
+    }
+    if (input.acceptanceCriteria !== undefined) {
+      const next = input.acceptanceCriteria?.trim() ? input.acceptanceCriteria.trim() : null;
+      if (next !== (row.acceptance_criteria ?? null)) {
+        patch.acceptance_criteria = next;
+        events.push("Acceptance criteria updated.");
+      }
+    }
+    if (input.estimatedMinutes !== undefined && input.estimatedMinutes !== (row.estimated_minutes ?? null)) {
+      patch.estimated_minutes = input.estimatedMinutes;
+    }
+    if (input.reviewRequired !== undefined || input.reviewerId !== undefined) {
+      const wantRequired = input.reviewRequired ?? Boolean(row.review_required);
+      const wantReviewer = input.reviewerId !== undefined ? input.reviewerId : ((row.reviewer_id as string | null) ?? null);
+      const reviewChanged =
+        wantRequired !== Boolean(row.review_required) || (wantRequired && wantReviewer !== (row.reviewer_id ?? null));
+      if (reviewChanged) {
+        // Review settings belong to whoever assigned the work (or Admin), not the assignee.
+        const isAssigner = row.created_by === ctx.actor.userId && row.created_by !== row.owner_id;
+        const isSelfManaged = row.created_by === row.owner_id && row.owner_id === ctx.actor.userId;
+        if (!isAssigner && !isSelfManaged && ctx.actor.role !== "admin") {
+          throw new AppError("FORBIDDEN", "Only the person who assigned this work can change its review settings.", 403);
+        }
+        if (Number(row.submission_version ?? 0) > 0 && wantRequired !== Boolean(row.review_required)) {
+          throw new AppError("VALIDATION_ERROR", "Review can't be turned on or off after work was submitted.", 400);
+        }
+        if (row.review_status === "submitted" && wantReviewer !== row.reviewer_id) {
+          throw new AppError("VALIDATION_ERROR", "Wait for the current review to finish before changing the reviewer.", 400);
+        }
+        if (wantRequired) {
+          if (!wantReviewer) throw new AppError("VALIDATION_ERROR", "Choose who will review this work.", 400);
+          const reviewer = await this.assertValidReviewer(ctx, wantReviewer, String(row.owner_id));
+          patch.review_required = true;
+          patch.reviewer_id = reviewer.id;
+          events.push(`Reviewer set to ${reviewer.fullName}.`);
+        } else {
+          patch.review_required = false;
+          patch.reviewer_id = null;
+          events.push("Review no longer required.");
+        }
+      }
+    }
+
     if (Object.keys(patch).length === 0) {
       const [same] = await this.hydrate(ctx, [row]);
       return same!;
@@ -1523,6 +1654,18 @@ export class WorkItemService {
     const row = await this.getEditableRow(ctx, itemId);
     if (row.archived_at) throw new AppError("VALIDATION_ERROR", "Restore this card before moving it.", 400);
     const fromList = row.list_key as WorkItemListKey;
+    if (row.review_required && input.listKey === "done" && row.review_status !== "approved") {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        row.review_status === "submitted"
+          ? "This work is waiting for review. It moves to Completed when the reviewer approves it."
+          : "This work needs review. Submit it for review instead of marking it complete.",
+        400
+      );
+    }
+    if (row.review_required && row.review_status === "submitted" && input.listKey !== fromList) {
+      throw new AppError("VALIDATION_ERROR", "This work is waiting for review and can't be moved until it is reviewed.", 400);
+    }
     const patch: Row = {
       list_key: input.listKey,
       position: input.position,
@@ -1663,6 +1806,164 @@ export class WorkItemService {
     const row = await this.getOwnComment(ctx, commentId);
     const res = await ctx.db.from("work_item_activity").delete().eq("id", String(row.id)).eq("author_id", ctx.actor.userId);
     if (res.error) throw new AppError("DATABASE_ERROR", "Unable to delete the comment.", 500, res.error.message);
+  }
+
+  // -------------------------------------------------------------- review flow
+
+  /** A reviewer must be an active employee other than the person doing the work. */
+  private static async assertValidReviewer(
+    ctx: ServiceContext,
+    rawReviewerId: string,
+    ownerId: string
+  ): Promise<{ id: string; fullName: string }> {
+    const reviewerId = assertValidUuid(rawReviewerId, "reviewer");
+    if (reviewerId === ownerId) {
+      throw new AppError("VALIDATION_ERROR", "The reviewer can't be the person doing the work.", 400);
+    }
+    const res = await ctx.db
+      .from("profiles")
+      .select("id, full_name, employment_status, account_status")
+      .eq("id", reviewerId)
+      .maybeSingle();
+    const row = res.data as Row | null;
+    if (!row) throw new AppError("VALIDATION_ERROR", "Choose a valid reviewer.", 400);
+    if (row.employment_status !== "active" && row.employment_status !== "on_notice") {
+      throw new AppError("VALIDATION_ERROR", "The reviewer must be an active employee.", 400);
+    }
+    return { id: reviewerId, fullName: String(row.full_name) };
+  }
+
+  /** Maps errors raised by the review RPCs (migration 0031) to app errors with their message. */
+  private static rpcError(error: { message: string; code?: string }, fallback: string): AppError {
+    const message = error.message || fallback;
+    switch (error.code) {
+      case "42501":
+        return new AppError("FORBIDDEN", message, 403);
+      case "40001":
+        return new AppError("CONFLICT", message, 409);
+      case "P0002":
+        return new AppError("NOT_FOUND", message, 404);
+      case "23514":
+      case "22023":
+        return new AppError("VALIDATION_ERROR", message, 400);
+      default:
+        return new AppError("DATABASE_ERROR", fallback, 500, message);
+    }
+  }
+
+  /** The assigned employee submits the current work for review (new version each time). */
+  static async submitForReview(ctx: ServiceContext, itemId: string, raw: unknown): Promise<WorkItem> {
+    assertActiveActor(ctx.actor);
+    const input = parseOrThrow(submitWorkForReviewSchema.safeParse(raw));
+    const id = assertValidUuid(itemId, "work item");
+    const res = await ctx.db.rpc("work_item_submit_for_review", {
+      p_work_item_id: id,
+      p_expected_version: input.expectedSubmissionVersion,
+      p_note: input.note ?? null,
+      p_attachment_ids: input.attachmentIds ?? []
+    });
+    if (res.error) throw this.rpcError(res.error, "Unable to submit this work for review.");
+    return this.getVisible(ctx, id);
+  }
+
+  /** The assigned reviewer (or an Admin) approves, requests changes or rejects one submitted version. */
+  static async decideReview(ctx: ServiceContext, itemId: string, raw: unknown): Promise<WorkItem> {
+    assertActiveActor(ctx.actor);
+    const input = parseOrThrow(workReviewDecisionSchema.safeParse(raw));
+    const id = assertValidUuid(itemId, "work item");
+    const res = await ctx.db.rpc("work_item_review_decide", {
+      p_work_item_id: id,
+      p_version: input.version,
+      p_decision: input.decision,
+      p_feedback: input.feedback ?? null,
+      p_rating: input.rating ?? null,
+      p_revision_due_date: input.decision === "changes_requested" ? input.revisionDueDate ?? null : null
+    });
+    if (res.error) throw this.rpcError(res.error, "Unable to record the review.");
+    return this.getVisible(ctx, id);
+  }
+
+  /** Every submitted version of a work item, newest first. Same visibility as the item. */
+  static async listSubmissions(ctx: ServiceContext, itemId: string): Promise<WorkItemSubmission[]> {
+    const item = await this.getVisible(ctx, itemId);
+    if (!item.reviewRequired && item.submissionVersion === 0) return [];
+    const res = await ctx.db
+      .from("work_item_submissions")
+      .select("*")
+      .eq("work_item_id", item.id)
+      .order("version", { ascending: false })
+      .limit(100);
+    if (res.error) throw new AppError("DATABASE_ERROR", "Unable to load submissions.", 500, res.error.message);
+    const rows = (res.data ?? []) as Row[];
+    const people = [...new Set(rows.flatMap((r) => [r.submitted_by, r.decided_by]).filter(Boolean).map(String))];
+    const names = new Map<string, string>();
+    if (people.length) {
+      const pr = await ctx.db.from("profiles").select("id, full_name").in("id", people);
+      for (const p of (pr.data ?? []) as Row[]) names.set(String(p.id), String(p.full_name));
+    }
+    return rows.map((r) => ({
+      id: String(r.id),
+      version: Number(r.version),
+      submittedBy: String(r.submitted_by),
+      submittedByName: names.get(String(r.submitted_by)) ?? "Employee",
+      note: (r.note as string | null) ?? null,
+      attachmentIds: Array.isArray(r.attachment_ids) ? (r.attachment_ids as unknown[]).map(String) : [],
+      submittedAt: String(r.submitted_at),
+      decision: (r.decision as WorkItemSubmission["decision"]) ?? "pending",
+      decidedBy: (r.decided_by as string | null) ?? null,
+      decidedByName: r.decided_by ? names.get(String(r.decided_by)) ?? "Reviewer" : null,
+      decidedAt: (r.decided_at as string | null) ?? null,
+      feedback: (r.feedback as string | null) ?? null,
+      rating: r.rating == null ? null : Number(r.rating),
+      revisionDueDate: (r.revision_due_date as string | null) ?? null
+    }));
+  }
+
+  /**
+   * Work waiting on the signed-in employee's review. Admin also sees every
+   * submission in the organisation (`scope: "all"`).
+   */
+  static async listReviewQueue(
+    ctx: ServiceContext,
+    opts: { scope?: "mine" | "all"; status?: "submitted" | "changes_requested" | "approved" | "rejected" } = {}
+  ): Promise<WorkReviewQueueEntry[]> {
+    assertActiveActor(ctx.actor);
+    const status = opts.status ?? "submitted";
+    let query = ctx.db
+      .from("work_items")
+      .select("*")
+      .eq("review_required", true)
+      .eq("review_status", status)
+      .is("archived_at", null)
+      .order("updated_at", { ascending: true })
+      .limit(LIST_LIMIT);
+    if (opts.scope !== "all" || ctx.actor.role !== "admin") query = query.eq("reviewer_id", ctx.actor.userId);
+    const res = await query;
+    if (res.error) throw new AppError("DATABASE_ERROR", "Unable to load the review queue.", 500, res.error.message);
+    const rows = (res.data ?? []) as Row[];
+    const items = await this.hydrate(ctx, rows);
+    const ownerIds = [...new Set(items.map((i) => i.ownerId))];
+    const ids = items.map((i) => i.id);
+    const [ownersRes, subsRes] = await Promise.all([
+      ownerIds.length
+        ? ctx.db.from("profiles").select("id, full_name").in("id", ownerIds)
+        : Promise.resolve({ data: [] as Row[], error: null }),
+      ids.length
+        ? ctx.db.from("work_item_submissions").select("work_item_id, version, submitted_at").in("work_item_id", ids)
+        : Promise.resolve({ data: [] as Row[], error: null })
+    ]);
+    const owners = new Map<string, string>();
+    for (const p of (ownersRes.data ?? []) as Row[]) owners.set(String(p.id), String(p.full_name));
+    const submittedAt = new Map<string, string>();
+    for (const r of (subsRes.data ?? []) as Row[]) {
+      const item = items.find((i) => i.id === String(r.work_item_id));
+      if (item && Number(r.version) === item.submissionVersion) submittedAt.set(item.id, String(r.submitted_at));
+    }
+    return items.map((item) => ({
+      item,
+      ownerName: owners.get(item.ownerId) ?? "Employee",
+      submittedAt: submittedAt.get(item.id) ?? null
+    }));
   }
 
   /** Planner helper: the Monday-start week containing `date` (IST calendar). */

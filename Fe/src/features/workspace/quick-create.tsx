@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { CheckSquare, ChevronDown, Plus } from "lucide-react";
 import { toast } from "sonner";
-import { Button, FormField, Input, SelectNative } from "@/components/ui/primitives";
+import { Button, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
 import { SearchSelect, type SearchSelectOption } from "@/components/forms/search-select";
 import { callAction } from "@/lib/action-result";
 import { createWorkItemAction } from "./actions";
@@ -106,6 +106,9 @@ function QuickTaskDialog({ canAssign, onClose }: { canAssign: boolean; onClose: 
   const [listKey, setListKey] = React.useState<"inbox" | "todo">("inbox");
   const [dueDate, setDueDate] = React.useState("");
   const [assignee, setAssignee] = React.useState<SearchSelectOption | null>(null);
+  const [reviewRequired, setReviewRequired] = React.useState(false);
+  const [reviewer, setReviewer] = React.useState<SearchSelectOption | null>(null);
+  const [criteria, setCriteria] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const panelRef = React.useRef<HTMLFormElement>(null);
@@ -138,11 +141,23 @@ function QuickTaskDialog({ canAssign, onClose }: { canAssign: boolean; onClose: 
       setError("Title is required.");
       return;
     }
+    if (reviewRequired && !reviewer) {
+      setError("Choose who will review this work.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
       const created = await callAction(
-        createWorkItemAction({ title: title.trim(), listKey, dueDate: dueDate || null, ownerId: assignee?.value ?? null })
+        createWorkItemAction({
+          title: title.trim(),
+          listKey,
+          dueDate: dueDate || null,
+          ownerId: assignee?.value ?? null,
+          reviewRequired,
+          reviewerId: reviewRequired ? reviewer?.value ?? null : null,
+          acceptanceCriteria: criteria.trim() || null
+        })
       );
       toast.success(assignee ? `Assigned "${created.title}" to ${assignee.label.replace(/ \(.*\)$/, "")}` : `Added "${created.title}"`);
       onClose();
@@ -178,6 +193,25 @@ function QuickTaskDialog({ canAssign, onClose }: { canAssign: boolean; onClose: 
           <FormField label="Assign to" htmlFor="qt-assignee" hint="Leave empty to keep it for yourself. Only people who report to you can be chosen.">
             <SearchSelect id="qt-assignee" kind="employee" value={assignee} onChange={setAssignee} placeholder="Myself" ariaLabel="Assign to" />
           </FormField>
+        ) : null}
+        <label className="flex w-fit items-center gap-2 text-sm font-medium text-foreground">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-[var(--primary)]"
+            checked={reviewRequired}
+            onChange={(e) => setReviewRequired(e.target.checked)}
+          />
+          Needs review before completion
+        </label>
+        {reviewRequired ? (
+          <>
+            <FormField label="Reviewer" htmlFor="qt-reviewer" required>
+              <SearchSelect id="qt-reviewer" kind="employee" value={reviewer} onChange={setReviewer} placeholder="Choose reviewer" ariaLabel="Reviewer" />
+            </FormField>
+            <FormField label="Acceptance criteria" htmlFor="qt-criteria">
+              <Textarea id="qt-criteria" rows={2} maxLength={4000} value={criteria} onChange={(e) => setCriteria(e.target.value)} />
+            </FormField>
+          </>
         ) : null}
         <div className="flex justify-end gap-2 pt-1">
           <Button variant="outline" onClick={onClose} disabled={saving}>

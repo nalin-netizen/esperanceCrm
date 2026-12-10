@@ -56,6 +56,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
       { id: "workspace.inbox", label: "Inbox", href: "/inbox", icon: "Inbox", order: 3 },
       { id: "workspace.planner", label: "Planner", href: "/planner", icon: "CalendarDays", order: 4 },
       { id: "workspace.board", label: "My Work", href: "/board", icon: "KanbanSquare", order: 5 },
+      { id: "workspace.reviews", label: "Reviews", href: "/reviews", icon: "ClipboardCheck", order: 5.5 },
       {
         id: "workspace.my-attendance",
         label: "My Attendance",

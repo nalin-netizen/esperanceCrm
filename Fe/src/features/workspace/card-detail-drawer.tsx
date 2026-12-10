@@ -46,6 +46,7 @@ import {
   setWorkItemArchivedAction,
   updateWorkItemAction
 } from "./actions";
+import { ReviewPanel } from "./review-panel";
 import { ALL_LISTS, DUE_TONE, LIST_META, PRIORITY_OPTIONS, dueState, formatDue, newChecklistId, type ListKey } from "./shared";
 
 const RELATED_HREF: Record<NonNullable<WorkItem["relatedEntityType"]>, (id: string) => string> = {
@@ -81,7 +82,8 @@ export function CardDetailDrawer({
   availableTags = [],
   onClose,
   onItemChange,
-  endPositionFor
+  endPositionFor,
+  isAdmin = false
 }: {
   cardId: string | null;
   initialItem: WorkItem | null;
@@ -91,6 +93,7 @@ export function CardDetailDrawer({
   onClose: () => void;
   onItemChange: (item: WorkItem) => void;
   endPositionFor: (listKey: ListKey, excludeId: string) => number;
+  isAdmin?: boolean;
 }) {
   const [item, setItem] = React.useState<WorkItem | null>(initialItem);
   const [activity, setActivity] = React.useState<WorkItemActivityEntry[] | null>(null);
@@ -159,6 +162,8 @@ export function CardDetailDrawer({
   const archived = Boolean(item?.archivedAt);
   const editable = canEdit && !archived;
   const isDone = item?.listKey === "done";
+  // Review-required work is completed by the reviewer's approval, not by the assignee.
+  const completesByReview = Boolean(item?.reviewRequired && item.reviewStatus !== "approved");
 
   return (
     <Drawer
@@ -226,7 +231,7 @@ export function CardDetailDrawer({
               ) : null}
             </div>
 
-            {editable ? (
+            {editable && !completesByReview ? (
               <Button
                 size="sm"
                 variant={isDone ? "outline" : "primary"}
@@ -251,6 +256,18 @@ export function CardDetailDrawer({
               </Button>
             ) : null}
           </div>
+
+          <ReviewPanel
+            item={item}
+            currentUserId={currentUserId}
+            isAdmin={isAdmin}
+            todayIst={todayIst}
+            onItemChange={(next) => {
+              setItem(next);
+              onItemChange(next);
+              refreshActivity();
+            }}
+          />
 
           <TitleEditor item={item} disabled={!editable || saving} onSave={(title) => save({ title }, "Title updated")} />
 
