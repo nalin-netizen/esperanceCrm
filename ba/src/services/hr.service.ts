@@ -33,6 +33,39 @@ const VALID_HR_DOCUMENT_TYPES = new Set<HrDocumentType>([
   "other"
 ]);
 
+/**
+ * Resolves authoritative storage metadata for a document from the server-side `files` row
+ * instead of trusting browser-supplied keys, names or sizes (blocks identifier substitution).
+ */
+async function resolveDocumentFile(
+  ctx: ServiceContext,
+  fileId: string | null | undefined,
+  ownerIds: Array<string | null | undefined>
+): Promise<{ r2_object_key: string; original_filename: string; size_bytes: number; mime_type: string } | null> {
+  if (!fileId) return null;
+  assertValidUuid(fileId, "file");
+  const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+  const res = await dbClient
+    .from("files")
+    .select("id, entity_id, entity_type, status, r2_object_key, original_filename, size_bytes, mime_type")
+    .eq("id", fileId)
+    .maybeSingle();
+  const f = res.data as Record<string, unknown> | null;
+  const owners = ownerIds.filter((x): x is string => Boolean(x));
+  if (!f || f.entity_type !== "employee_document" || !owners.includes(String(f.entity_id))) {
+    throw new AppError("FORBIDDEN", "This file does not belong to the employee record being edited.", 403);
+  }
+  if (f.status !== "verified") {
+    throw new AppError("INVALID_STATE", "File upload has not passed integrity verification.", 409);
+  }
+  return {
+    r2_object_key: String(f.r2_object_key),
+    original_filename: String(f.original_filename),
+    size_bytes: Number(f.size_bytes),
+    mime_type: String(f.mime_type)
+  };
+}
+
 export class HRService {
   static async getDashboardSummary(ctx: ServiceContext) {
     requirePermission(ctx.actor, "hiring:read");
@@ -457,8 +490,19 @@ export class HRService {
     if (typeof input.fileName !== "string" || !input.fileName.trim() || input.fileName.trim().length > 255) {
       throw new AppError("VALIDATION_ERROR", "Valid file name is required.", 400);
     }
-    if (!Number.isFinite(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > 15 * 1024 * 1024) {
-      throw new AppError("VALIDATION_ERROR", "File size must be between 1 byte and 15 MB.", 400);
+    if (!Number.isFinite(input.fileSizeBytes) || input.fileSizeBytes <= 0 || input.fileSizeBytes > 20 * 1024 * 1024) {
+      throw new AppError("VALIDATION_ERROR", "File size must be between 1 byte and 20 MB.", 400);
+    }
+    // category_code is enforced by the hr_document_categories foreign key.
+    const authoritative = await resolveDocumentFile(ctx, input.fileId, [input.onboardingId, input.employeeId]);
+    if (authoritative) {
+      input = {
+        ...input,
+        r2FileKey: authoritative.r2_object_key,
+        fileName: authoritative.original_filename,
+        fileSizeBytes: authoritative.size_bytes,
+        mimeType: authoritative.mime_type
+      };
     }
     if (input.expiryDate && !isValidIsoCalendarDate(input.expiryDate)) {
       throw new AppError("VALIDATION_ERROR", "Please enter a valid expiry date (YYYY-MM-DD).", 400);
@@ -478,6 +522,27 @@ export class HRService {
     ].includes(cat);
 
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    // One current document per category per owner ("other" may hold several): a second file
+    // must be a new version of the existing one, so history and verification stay coherent.
+    if (input.categoryCode && input.categoryCode !== "other") {
+      const ownerCol = input.employeeId ? "employee_id" : "onboarding_id";
+      const ownerId = input.employeeId ?? input.onboardingId;
+      if (ownerId) {
+        const existing = await dbClient
+          .from("employee_documents")
+          .select("id")
+          .eq(ownerCol, ownerId)
+          .eq("category_code", input.categoryCode)
+          .eq("is_current_version", true);
+        if ((existing.data ?? []).length > 0) {
+          throw new AppError(
+            "DOCUMENT_EXISTS",
+            "A document already exists in this category. Use Replace to upload a new version.",
+            409
+          );
+        }
+      }
+    }
     const res = await dbClient
       .from("employee_documents")
       .insert({
@@ -562,6 +627,10 @@ export class HRService {
 
     if (typeof before.file_id === "string" && before.file_id) {
       await FileService.deleteFile(ctx, before.file_id, parsedReason.data.reason).catch(() => undefined);
+    }
+    // Deleting the current version restores the previous version as current (history kept).
+    if (before.is_current_version && typeof before.parent_document_id === "string" && before.parent_document_id) {
+      await dbClient.from("employee_documents").update({ is_current_version: true }).eq("id", before.parent_document_id);
     }
 
     await AuditService.record(ctx, {
@@ -879,20 +948,24 @@ export class HRService {
         verification_status: input.status,
         verified_by: ctx.actor.userId,
         verified_at: nowIso,
-        rejection_reason: input.status === "rejected" ? input.reason?.trim() ?? null : null
+        rejection_reason: input.status === "rejected" ? input.reason?.trim() ?? null : null,
+        replacement_required: input.status === "rejected"
       })
       .eq("id", documentId)
       .select("*")
       .single();
     const updated = unwrapSupabaseError(res, "Unable to update document verification status");
 
-    const empRes = await ctx.db
-      .from("profiles")
-      .select("employee_code")
-      .eq("id", before.employee_id)
-      .maybeSingle<{ employee_code: string | null }>();
+    // Onboarding-draft documents have no employee account yet: nobody to notify.
+    const empRes = before.employee_id
+      ? await ctx.db
+          .from("profiles")
+          .select("employee_code")
+          .eq("id", before.employee_id)
+          .maybeSingle<{ employee_code: string | null }>()
+      : { data: null };
 
-    await NotificationService.dispatch(ctx, {
+    if (before.employee_id) await NotificationService.dispatch(ctx, {
       recipientId: before.employee_id,
       category: "hr",
       eventType: `hr_document.${input.status}`,
@@ -1034,6 +1107,19 @@ export class HRService {
     const prev = unwrapSupabaseError<Record<string, unknown>>(prevRes, "Original document not found");
     if (scope === "own" && String(prev.employee_id) !== ctx.actor.userId) {
       throw new AppError("FORBIDDEN", "You can only replace your own documents.", 403);
+    }
+    if (!prev.is_current_version) {
+      throw new AppError("INVALID_STATE", "Only the current version of a document can be replaced.", 409);
+    }
+    const authoritative = await resolveDocumentFile(ctx, input.fileId, [prev.onboarding_id as string | null, prev.employee_id as string | null]);
+    if (authoritative) {
+      input = {
+        ...input,
+        r2FileKey: authoritative.r2_object_key,
+        fileName: authoritative.original_filename,
+        fileSizeBytes: authoritative.size_bytes,
+        mimeType: authoritative.mime_type
+      };
     }
 
     const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;

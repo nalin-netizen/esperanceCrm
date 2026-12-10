@@ -11,8 +11,8 @@ export interface UploadedHrFileResult {
 }
 
 /**
- * Performs an authenticated presigned upload directly to Cloudflare R2 via `/api/files/presign`
- * and returns verified file metadata ready to attach to an HR entity.
+ * Authenticated upload through `/api/files/upload`: the server validates the file and writes it
+ * to private Cloudflare R2, returning verified file metadata ready to attach to an HR entity.
  */
 export async function uploadPrivateHrFile(
   file: File,
@@ -25,40 +25,21 @@ export async function uploadPrivateHrFile(
     return null;
   }
   const mimeType = file.type || "application/pdf";
-  const presignRes = await fetch("/api/files/presign", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      scope: "hr_confidential",
-      entityType,
-      entityId: entityId ?? null,
-      subCategory: subCategory ?? null,
-      filename: file.name,
-      mimeType,
-      sizeBytes: file.size
-    })
-  });
-  const presigned = await presignRes.json();
-  if (!presignRes.ok) {
-    toast.error(presigned?.error?.message || "Unable to prepare private file upload.");
+  const body = new FormData();
+  body.append("file", file);
+  body.append("entityType", entityType);
+  if (entityId) body.append("entityId", entityId);
+  if (subCategory) body.append("subCategory", subCategory);
+  body.append("mimeType", mimeType);
+  const res = await fetch("/api/files/upload", { method: "POST", body });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    toast.error(data?.error?.message || "Unable to upload the file to private storage.");
     return null;
   }
-
-  if (presigned.uploadUrl) {
-    const uploadRes = await fetch(presigned.uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": mimeType },
-      body: file
-    });
-    if (!uploadRes.ok) {
-      toast.error("Failed to upload file bytes to private storage.");
-      return null;
-    }
-  }
-
   return {
-    fileId: String(presigned.file.id),
-    objectKey: String(presigned.objectKey),
+    fileId: String(data.file.id),
+    objectKey: String(data.objectKey),
     fileName: file.name,
     sizeBytes: file.size,
     mimeType
@@ -87,4 +68,113 @@ export async function openPrivateHrFile(fileId: string, inline = false) {
     return;
   }
   window.open(data.downloadUrl, "_blank", "noopener,noreferrer");
+}
+
+const LARGE_DOC_CATEGORIES = new Set(["employment_contract", "signed_offer_letter", "signed_appointment_letter", "other"]);
+
+/** Mirrors the server's approved limits (photograph 5 MB, standard 10 MB, large approved documents 20 MB). */
+export function clientUploadLimitBytes(category: string | null | undefined): number {
+  if (category === "photograph") return 5 * 1024 * 1024;
+  if (category && LARGE_DOC_CATEGORIES.has(category)) return 20 * 1024 * 1024;
+  return 10 * 1024 * 1024;
+}
+
+const EXT_MIME: Record<string, string> = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp" };
+
+export class UploadCancelledError extends Error {
+  constructor() {
+    super("Upload cancelled.");
+    this.name = "UploadCancelledError";
+  }
+}
+
+/**
+ * Upload with byte-level progress and cancellation. The app server validates signature,
+ * size and category limit, then writes to private R2 with a SHA-256 checksum.
+ */
+export async function uploadPrivateHrFileWithProgress(
+  file: File,
+  opts: {
+    entityId: string;
+    category: string;
+    imagesOnly?: boolean;
+    onProgress?: (percent: number) => void;
+    signal?: AbortSignal;
+  }
+): Promise<UploadedHrFileResult> {
+  const ext = (/\.([a-z0-9]+)$/i.exec(file.name)?.[1] ?? "").toLowerCase();
+  const mimeType = EXT_MIME[ext];
+  if (!mimeType) throw new Error("Use a PDF, PNG, JPG or WEBP file.");
+  if (file.type && file.type !== mimeType && !(ext === "jpg" && file.type === "image/jpeg")) {
+    throw new Error("The file's type does not match its extension.");
+  }
+  if (opts.imagesOnly && !mimeType.startsWith("image/")) throw new Error("Choose a JPG, PNG or WEBP image.");
+  const limit = clientUploadLimitBytes(opts.category);
+  if (file.size <= 0) throw new Error("The file is empty.");
+  if (file.size > limit) throw new Error(`This document accepts files up to ${limit / (1024 * 1024)} MB.`);
+
+  const body = new FormData();
+  body.append("file", file);
+  body.append("entityType", "employee_document");
+  body.append("entityId", opts.entityId);
+  body.append("subCategory", opts.category);
+  body.append("mimeType", mimeType);
+  // Same-origin upload through the app server: it validates the bytes before writing to R2.
+  const data = await new Promise<{ file: { id: string }; objectKey: string }>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/files/upload");
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) opts.onProgress?.(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+    };
+    xhr.onload = () => {
+      const payload = xhr.response as { file?: { id: string }; objectKey?: string; error?: { message?: string } } | null;
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.file?.id) resolve(payload as { file: { id: string }; objectKey: string });
+      else reject(new Error(payload?.error?.message || "The upload was rejected."));
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading. Retry the upload."));
+    xhr.onabort = () => reject(new UploadCancelledError());
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        reject(new UploadCancelledError());
+        return;
+      }
+      opts.signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    }
+    xhr.send(body);
+  });
+  opts.onProgress?.(100);
+  return {
+    fileId: String(data.file.id),
+    objectKey: String(data.objectKey),
+    fileName: file.name,
+    sizeBytes: file.size,
+    mimeType
+  };
+}
+
+/** Square-crops and resizes an image in the browser (photograph upload). */
+export async function cropImageToSquare(file: File, size = 600): Promise<File> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("This image could not be read."));
+      el.src = url;
+    });
+    const dim = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Image processing is unavailable in this browser.");
+    ctx.drawImage(img, (img.naturalWidth - dim) / 2, (img.naturalHeight - dim) / 2, dim, dim, 0, 0, size, size);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+    if (!blob) throw new Error("Unable to process the photograph.");
+    const base = file.name.replace(/\.[^.]+$/, "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 60) || "photo";
+    return new File([blob], `${base}.jpg`, { type: "image/jpeg" });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

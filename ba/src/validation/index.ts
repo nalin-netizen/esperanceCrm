@@ -321,3 +321,5 @@ export const createDesignationSchema = z.object({
   departmentId: uuidSchema.optional().nullable().or(z.literal("")),
   description: z.string().trim().max(300).optional().nullable()
 });
+
+export * from "./onboarding";

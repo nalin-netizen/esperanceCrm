@@ -15,6 +15,11 @@ const ROLE_DASHBOARD_LABELS: Record<string, string> = {
   "/hr/dashboard": "Human Resources"
 };
 
+/** Child pages whose segment name means something different under its module. */
+const NESTED_LABELS: Record<string, string> = {
+  "hr/onboarding": "Employee Onboarding"
+};
+
 /**
  * Breadcrumbs for the header, from the URL plus (on record pages) the record's
  * name, which the page supplies. Never shows raw ids: an unnamed record
@@ -44,7 +49,7 @@ export function buildBreadcrumbs(pathname: string, recordTitle: string | null): 
 
   if (childSeg) {
     crumbs.push({
-      label: MODULE_LABELS[childSeg] ?? recordTitle ?? "Details"
+      label: NESTED_LABELS[`${moduleSeg}/${childSeg}`] ?? MODULE_LABELS[childSeg] ?? recordTitle ?? "Details"
     });
   }
   // The current page is never a link.

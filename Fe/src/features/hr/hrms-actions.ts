@@ -55,48 +55,39 @@ export async function convertCandidateToOnboardingAction(
   });
 }
 
-export async function saveOnboardingDraftAction(payload: {
-  id?: string | null;
-  fullName: string;
-  workEmail?: string | null;
-  personalEmail?: string | null;
-  phone?: string | null;
-  targetRole?: AppRole;
-  department?: string | null;
-  designation?: string | null;
-  employmentType?: string;
-  workLocationBase?: string | null;
-  workScheduleId?: string | null;
-  joiningDate?: string | null;
-  status?:
-    | "draft"
-    | "information_pending"
-    | "documents_pending"
-    | "under_verification"
-    | "approval_pending"
-    | "ready_for_activation"
-    | "completed"
-    | "cancelled";
-  currentStep?: number;
-  draftPayload?: Record<string, unknown>;
-  notes?: string | null;
-}) {
+export async function saveOnboardingFormAction(payload: Parameters<typeof HrOnboardingService.saveOnboardingForm>[1]) {
   return runAction(async () => {
     const ctx = await requireServiceContext();
-    const res = await HrOnboardingService.saveOnboardingDraft(ctx, payload);
-    revalidateHrms();
+    const res = await HrOnboardingService.saveOnboardingForm(ctx, payload);
+    // Narrow revalidation: a draft save only affects the onboarding page itself.
+    revalidatePath("/hr/onboarding");
     return res;
   });
 }
 
-export async function activateEmployeeFromOnboardingAction(
-  onboardingId: string,
-  payload: { workEmail: string; role: AppRole; teamId?: string | null; reportingManagerId?: string | null; joiningDate?: string }
-) {
+export async function approveOnboardingCompensationAction(onboardingId: string) {
   return runAction(async () => {
     const ctx = await requireServiceContext();
-    const res = await HrOnboardingService.activateEmployeeFromOnboarding(ctx, onboardingId, payload);
-    revalidateHrms();
+    const res = await HrOnboardingService.approveOnboardingCompensation(ctx, onboardingId);
+    revalidatePath("/hr/onboarding");
+    return res;
+  });
+}
+
+export async function evaluateOnboardingCompletionAction(onboardingId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.evaluateCompletion(ctx, onboardingId);
+    return { ready: res.ready, issues: res.issues };
+  });
+}
+
+/** Complete Onboarding: server-enforced readiness, then Admin provisioning or hand-off to Admin. */
+export async function completeOnboardingAction(onboardingId: string, payload: { provisionAccount: boolean }) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const res = await HrOnboardingService.completeOnboarding(ctx, onboardingId, payload);
+    if (res.completed) revalidateHrms();
     return res;
   });
 }
@@ -778,5 +769,16 @@ export async function duplicateLetterTemplateAction(templateId: string) {
     const res = await HrLettersAndPoliciesService.duplicateLetterTemplate(ctx, templateId);
     revalidateHrms();
     return res;
+  });
+}
+
+export async function listEmployeeLettersAndCardsAction(employeeId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext();
+    const [letters, cards] = await Promise.all([
+      HrLettersAndPoliciesService.listLetters(ctx, employeeId),
+      IdCardService.listCards(ctx, employeeId)
+    ]);
+    return { letters, cards };
   });
 }
