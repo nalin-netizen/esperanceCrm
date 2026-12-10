@@ -36,11 +36,13 @@ export function DeleteEligibilityDialog({
   const [busy, setBusy] = React.useState(false);
   const [confirmCode, setConfirmCode] = React.useState("");
   const [reason, setReason] = React.useState("");
+  const [ackUnlink, setAckUnlink] = React.useState(false);
   const [check, setCheck] = React.useState<{
     loading: boolean;
     eligible: boolean;
     reason: string | null;
     dependencies: Array<{ key: string; label: string; count: number }>;
+    unlinkWarnings?: Array<{ key: string; label: string; count: number }>;
   } | null>(null);
 
   React.useEffect(() => {
@@ -48,7 +50,8 @@ export function DeleteEligibilityDialog({
     let cancelled = false;
     setConfirmCode("");
     setReason("");
-    setCheck({ loading: true, eligible: false, reason: null, dependencies: [] });
+    setAckUnlink(false);
+    setCheck({ loading: true, eligible: false, reason: null, dependencies: [], unlinkWarnings: [] });
     void (async () => {
       try {
         const res = await callAction(inspectEmployeeDeleteEligibilityAction(employee.id));
@@ -59,7 +62,8 @@ export function DeleteEligibilityDialog({
             loading: false,
             eligible: false,
             reason: err instanceof Error ? err.message : "Unable to inspect employee dependencies.",
-            dependencies: []
+            dependencies: [],
+            unlinkWarnings: []
           });
         }
       }
@@ -69,9 +73,16 @@ export function DeleteEligibilityDialog({
     };
   }, [open, employee]);
 
+  const unlinkWarnings = check?.unlinkWarnings ?? [];
+  const needsUnlinkAck = unlinkWarnings.length > 0;
+
   const handleConfirmDelete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!employee || !check?.eligible || busy) return;
+    if (needsUnlinkAck && !ackUnlink) {
+      toast.error("Confirm unassigning direct reports / teams before permanently deleting.");
+      return;
+    }
     setBusy(true);
     try {
       await callAction(
@@ -95,7 +106,7 @@ export function DeleteEligibilityDialog({
       open={open && Boolean(employee)}
       onClose={onClose}
       title={employee ? `Delete Employee: ${employee.full_name}` : "Delete Employee"}
-      description="Only records with zero protected business, payroll, attendance, document, or audit history can be permanently deleted."
+      description="Employees with zero payroll, attendance, leave, CRM, or document history can be permanently deleted."
     >
       {employee ? (
         <div className="space-y-4 text-sm">
@@ -121,7 +132,7 @@ export function DeleteEligibilityDialog({
 
           {check?.loading ? (
             <p className="text-sm text-muted-foreground">
-              Inspecting dependencies across payroll, payslips, attendance, leave, documents, CRM, and audit logs...
+              Inspecting dependencies across payroll, payslips, attendance, leave, documents, CRM, and reporting lines...
             </p>
           ) : check && !check.eligible ? (
             <div className="space-y-4">
@@ -134,7 +145,7 @@ export function DeleteEligibilityDialog({
               </div>
               {check.dependencies.length > 0 ? (
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-foreground">Protected Historical Records Found:</p>
+                  <p className="text-xs font-semibold text-foreground">Protected Business / HR Records Found:</p>
                   <ul className="divide-y divide-border rounded-md border border-border text-xs">
                     {check.dependencies.map((d) => (
                       <li key={d.key} className="flex items-center justify-between px-3 py-2">
@@ -145,8 +156,16 @@ export function DeleteEligibilityDialog({
                   </ul>
                 </div>
               ) : null}
-              <div className="flex justify-end gap-2 border-t border-border pt-4">
+              <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
                 <Button variant="outline" onClick={onClose}>Close</Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled
+                  title="Permanent delete is disabled while protected business or HR history exists."
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Permanently Delete (Blocked)
+                </Button>
                 {onRequestArchive && !employee.archived_at ? (
                   <Button
                     variant="danger"
@@ -162,9 +181,38 @@ export function DeleteEligibilityDialog({
             </div>
           ) : (
             <form onSubmit={handleConfirmDelete} className="space-y-4">
-              <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">
-                This employee record has zero historical dependencies and is eligible for permanent removal across Supabase Auth, PostgreSQL, and Cloudflare R2.
-              </div>
+              {needsUnlinkAck ? (
+                <div className="space-y-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                  <p className="font-semibold text-foreground">
+                    Structural References Will Be Unassigned
+                  </p>
+                  <p className="text-secondary-foreground">
+                    This account has no protected payroll, attendance, leave, CRM, or document history. Deleting will clear reporting assignments and preserve immutable audit logs:
+                  </p>
+                  <ul className="divide-y divide-border/60 rounded border border-border bg-card">
+                    {unlinkWarnings.map((w) => (
+                      <li key={w.key} className="flex items-center justify-between px-3 py-1.5">
+                        <span>{w.label}</span>
+                        <span className="font-mono font-semibold">{w.count}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <label className="flex items-start gap-2 pt-1 text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={ackUnlink}
+                      onChange={(e) => setAckUnlink(e.target.checked)}
+                      className="mt-0.5 h-3.5 w-3.5 rounded border-border"
+                    />
+                    <span>I understand this unassigns direct reports / team leadership and permanently deletes this employee.</span>
+                  </label>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">
+                  This employee record has zero historical dependencies and is eligible for permanent removal across Supabase Auth, PostgreSQL, and Cloudflare R2.
+                </div>
+              )}
+
               <FormField label={`Confirm by typing "${employee.employee_code}"`} required>
                 <Input
                   required
@@ -177,14 +225,14 @@ export function DeleteEligibilityDialog({
                 <Input
                   required
                   minLength={3}
-                  placeholder="e.g. Accidental test record or duplicate unactivated draft"
+                  placeholder="e.g. Removing unused test account or duplicate unactivated profile"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                 />
               </FormField>
               <div className="flex justify-end gap-2 border-t border-border pt-4">
                 <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-                <Button type="submit" variant="danger" disabled={busy}>
+                <Button type="submit" variant="danger" disabled={busy || (needsUnlinkAck && !ackUnlink)}>
                   <Trash2 className="h-3.5 w-3.5" /> {busy ? "Deleting..." : "Permanently Delete Employee"}
                 </Button>
               </div>

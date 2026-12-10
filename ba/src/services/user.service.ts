@@ -59,6 +59,7 @@ export interface EmployeeDeleteEligibility {
   eligible: boolean;
   reason: string | null;
   dependencies: EmployeeDeleteDependency[];
+  unlinkWarnings?: EmployeeDeleteDependency[];
 }
 
 const EMPLOYEE_DIRECTORY_COLUMNS =
@@ -1335,7 +1336,7 @@ export class UserService {
       countQuery("audit_log", "actor_id")
     ]);
 
-    const checks: EmployeeDeleteDependency[] = [
+    const protectedChecks: EmployeeDeleteDependency[] = [
       { key: "payroll", label: "Payroll Calculations", count: payrollCount },
       { key: "payslips", label: "Issued Payslips", count: payslipCount },
       { key: "attendance", label: "Attendance Records", count: attendanceCount },
@@ -1348,22 +1349,26 @@ export class UserService {
       { key: "deals", label: "Sales Deals", count: dealCount },
       { key: "daily_updates", label: "Daily Work Updates", count: dailyUpdateCount },
       { key: "work_items", label: "Planner / Board Tasks", count: workItemCount },
-      { key: "assets", label: "Asset Assignments", count: assetCount },
-      { key: "reports", label: "Direct Reports", count: subordinateCount },
-      { key: "teams", label: "Managed Teams", count: teamLeadCount },
-      { key: "audit", label: "Audit Trail Actions", count: auditActorCount }
+      { key: "assets", label: "Asset Assignments", count: assetCount }
     ];
 
-    const dependencies = checks.filter((c) => c.count > 0);
+    const dependencies = protectedChecks.filter((c) => c.count > 0);
+    const unlinkWarnings: EmployeeDeleteDependency[] = [
+      { key: "reports", label: "Direct Reports (will be unassigned)", count: subordinateCount },
+      { key: "teams", label: "Managed Teams (manager will be cleared)", count: teamLeadCount },
+      { key: "audit", label: "Audit Trail Entries (preserved untouched)", count: auditActorCount }
+    ].filter((c) => c.count > 0);
+
     if (dependencies.length > 0) {
       return {
         eligible: false,
-        reason: "Employee has protected business, payroll, attendance, document, or audit history. Use Archive / Offboarding instead of permanent deletion.",
-        dependencies
+        reason: "Employee has protected business, payroll, attendance, document, or CRM history. Use Archive / Offboarding instead of permanent deletion.",
+        dependencies,
+        unlinkWarnings
       };
     }
 
-    return { eligible: true, reason: null, dependencies: [] };
+    return { eligible: true, reason: null, dependencies: [], unlinkWarnings };
   }
 
   /**
@@ -1443,8 +1448,13 @@ export class UserService {
       }
     }
 
-    // Clean up non-historical profile-scoped setup children before deleting the profile
+    // Clear structural links (direct reports / managed teams / metadata refs) cleanly while preserving immutable audit rows
     await Promise.all([
+      dbClient.from("profiles").update({ reporting_manager_id: null }).eq("reporting_manager_id", targetUserId),
+      dbClient.from("teams").update({ manager_id: null }).eq("manager_id", targetUserId),
+      dbClient.from("teams").update({ created_by: null }).eq("created_by", targetUserId),
+      dbClient.from("departments").update({ head_id: null }).eq("head_id", targetUserId),
+      dbClient.from("departments").update({ created_by: null }).eq("created_by", targetUserId),
       dbClient.from("notifications").delete().eq("user_id", targetUserId),
       dbClient.from("user_sessions").delete().eq("user_id", targetUserId),
       dbClient.from("attendance_presence").delete().eq("user_id", targetUserId),
@@ -1457,6 +1467,7 @@ export class UserService {
       dbClient.from("employee_permission_overrides").delete().eq("user_id", targetUserId),
       dbClient.from("employee_onboarding").update({ employee_id: null }).eq("employee_id", targetUserId)
     ]);
+    invalidateRefCache("ref:teams:");
 
     const delRes = await dbClient.from("profiles").delete().eq("id", targetUserId);
     if (delRes.error) {

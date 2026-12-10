@@ -294,5 +294,31 @@ describe("Complete Onboarding, Encrypted Banking, Documents & Avatar Security", 
     const stats = await UserService.getEmployeeDirectoryStats(adminCtx);
     expect(typeof stats.active).toBe("number");
     expect(typeof stats.archived).toBe("number");
+
+    // Deleting an employee with direct reports clears reporting_manager_id rather than blocking permanently
+    const activeMgr = await UserService.createEmployee(adminCtx, {
+      fullName: "Vikram Lead",
+      email: "vikram.lead@esperance.test",
+      role: "manager",
+      joiningDate: "2026-10-03",
+      employmentStatus: "active"
+    });
+    const subRep = await UserService.createEmployee(adminCtx, {
+      fullName: "Meera Sub",
+      email: "meera.sub@esperance.test",
+      role: "sdr",
+      reportingManagerId: String(activeMgr.profile.id),
+      joiningDate: "2026-10-04",
+      employmentStatus: "active"
+    });
+    const mgrElig = await UserService.inspectEmployeeDeletionEligibility(adminCtx, String(activeMgr.profile.id));
+    expect(mgrElig.eligible).toBe(true);
+    expect(mgrElig.unlinkWarnings?.some((w) => w.key === "reports" && w.count === 1)).toBe(true);
+    await UserService.deleteEmployee(adminCtx, String(activeMgr.profile.id), {
+      confirmEmployeeCode: String(activeMgr.profile.employee_code),
+      reason: "Cleanup manager with structural reports"
+    });
+    const subAfter = await UserService.getEmployeeProfile(adminCtx, String(subRep.profile.id));
+    expect(subAfter.reporting_manager_id).toBeNull();
   });
 });
