@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, HrOnboardingService, HRService, type CandidateStage } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { RecruitmentBoardView } from "@/features/hr/hr-views";
 
@@ -15,10 +15,7 @@ export default async function HRPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "hiring:read",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const view = firstParam(params.view) === "table" ? "table" : "kanban";

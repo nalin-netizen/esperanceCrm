@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Download, LifeBuoy, Users } from "lucide-react";
 import {
+  getPermissionScope,
   KPIService,
   PerformanceService,
   ROLE_LABELS,
@@ -13,7 +14,7 @@ import {
   type TrendDirection
 } from "@esperance/ba";
 import { KPI_LEVEL_META, TRAFFIC_LIGHT_META } from "@esperance/ba/shared-core";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { KPICard, PageHeader } from "@/components/shared/kpi-card";
 import {
   formatPercent,
@@ -46,11 +47,11 @@ function pick<T extends string>(value: string | undefined, allowed: readonly T[]
 }
 
 export default async function TeamPerformancePage({ searchParams }: { searchParams: SearchParams }) {
-  const ctx = await requireServiceContext({ requiredAction: "kpi:read" });
+  const ctx = await requirePageAccess("/performance");
   const sp = await searchParams;
 
   // Individual contributors only see their own results.
-  if (!["admin", "ops_manager", "manager", "hr"].includes(ctx.actor.role)) {
+  if (!["team", "all"].includes(getPermissionScope(ctx.actor, "kpi:read"))) {
     redirect("/my-performance");
   }
 

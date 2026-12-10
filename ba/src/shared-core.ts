@@ -37,3 +37,6 @@ export function formatInrFromPaise(paise: number | bigint): string {
     maximumFractionDigits: rupees % 1 === 0 ? 0 : 2
   }).format(rupees);
 }
+export * from "./authorization/resolver";
+export * from "./authorization/custom-roles";
+export * from "./authorization/page-registry";

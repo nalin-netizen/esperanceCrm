@@ -122,7 +122,7 @@ export class AuthService {
       );
     }
 
-    const effectivePermissions = await PermissionService.resolveEffectivePermissions(db, profile.id, profile.role);
+    const { effectivePermissions, customRole } = await PermissionService.resolveActorAccess(db, profile);
 
     return {
       userId: profile.id,
@@ -136,7 +136,8 @@ export class AuthService {
       accountStatus: profile.account_status ?? "active",
       mustChangePassword: Boolean(profile.must_change_password),
       permissionRevision: Number(profile.permission_revision ?? 1),
-      effectivePermissions
+      effectivePermissions,
+      customRole
     };
   }
 

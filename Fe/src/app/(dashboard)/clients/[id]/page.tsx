@@ -2,8 +2,8 @@ import { cache } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ArrowLeft, ArrowLeftRight, CheckCircle2 } from "lucide-react";
-import { ClientService, humanizeValue, RecordRefService, routes, TagService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { ClientService, humanizeValue, RecordRefService, routes, TagService, UserService, canPerform, getPermissionScope } from "@esperance/ba";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
 import { Card, CardContent } from "@/components/ui/primitives";
 import { ButtonLink } from "@/components/ui/button-link";
@@ -18,7 +18,7 @@ type ClientDetail = Awaited<ReturnType<typeof ClientService.getClientDetail>>;
 
 /** One load per request, shared by generateMetadata and the page. Accepts "esp-c-000001" or a legacy UUID. */
 const loadClient = cache(async (param: string): Promise<RecordLoad<ClientDetail>> => {
-  const ctx = await requireServiceContext({ requiredAction: "client:read" });
+  const ctx = await requirePageAccess("/clients/[id]");
   try {
     const ref = await RecordRefService.resolve(ctx, "client", param);
     if (ref.status === "not_found") return { status: "unavailable" };
@@ -42,7 +42,7 @@ export default async function ClientDetailPage({ params }: Params) {
     return <RecordUnavailable status={result.status} backHref={routes.clients} backLabel="Back to Clients" />;
   }
   const detail = result.data;
-  const ctx = await requireServiceContext({ requiredAction: "client:read" });
+  const ctx = await requirePageAccess("/clients/[id]");
 
   if (detail.restrictedToAttribution) {
     const c = detail.client as {
@@ -86,8 +86,8 @@ export default async function ClientDetailPage({ params }: Params) {
     UserService.getEmployeeNames(ctx, [client.original_generator_id, client.current_handler_id])
   ]);
   const employeeNames = Object.fromEntries(people.entries());
-  const canCommercial = ctx.actor.role !== "sdr" && ctx.actor.role !== "hr";
-  const canArchive = ctx.actor.role === "admin" || ctx.actor.role === "ops_manager";
+  const canCommercial = canPerform(ctx.actor, "client:read_commercial");
+  const canArchive = getPermissionScope(ctx.actor, "client:read") === "all";
 
   return (
     <div className="space-y-6">

@@ -5,13 +5,16 @@ import { createServerClient } from "@supabase/ssr";
 import {
   AppError,
   AuthService,
+  canAccessPageDefinition,
   canPerform,
+  findPageDefinition,
+  getHomePath,
+  ROLE_DASHBOARD_PATHS,
   createLocalDevSupabaseShim,
   createUserScopedSupabaseClient,
   isSupabaseConfigured,
   isTransientAuthError,
   resolveLocalDevActorFromCookie,
-  type AppRole,
   type PermissionAction,
   type ServiceContext
 } from "@esperance/ba";
@@ -88,7 +91,6 @@ async function resolveServiceContext(): Promise<ServiceContext | null> {
 export async function requireServiceContext(options?: {
   requiredAction?: PermissionAction;
   requiredAnyAction?: PermissionAction[];
-  allowedRoles?: AppRole[];
 }): Promise<ServiceContext> {
   let ctx: ServiceContext | null = null;
   try {
@@ -108,9 +110,6 @@ export async function requireServiceContext(options?: {
     redirect("/login");
   }
 
-  if (options?.allowedRoles && !options.allowedRoles.includes(ctx.actor.role)) {
-    redirect("/access-denied");
-  }
   if (options?.requiredAction && !canPerform(ctx.actor, options.requiredAction)) {
     redirect("/access-denied");
   }
@@ -122,6 +121,23 @@ export async function requireServiceContext(options?: {
     redirect("/access-denied");
   }
 
+  return ctx;
+}
+
+/**
+ * Page guard backed by the central page registry (`PAGE_REGISTRY` in
+ * @esperance/ba). Unregistered routes are denied. A per-role template
+ * dashboard the actor cannot open sends them to their own home page instead.
+ */
+export async function requirePageAccess(pagePath: string): Promise<ServiceContext> {
+  const ctx = await requireServiceContext();
+  const page = findPageDefinition(pagePath);
+  if (!page || !canAccessPageDefinition(ctx.actor, page)) {
+    if (page?.templateRoles) {
+      redirect(getHomePath(ctx.actor, ROLE_DASHBOARD_PATHS));
+    }
+    redirect("/access-denied");
+  }
   return ctx;
 }
 

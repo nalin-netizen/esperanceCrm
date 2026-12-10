@@ -1,8 +1,8 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Download } from "lucide-react";
-import { canPerform, formatInrFromPaise, ReportService, type ServiceContext } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { canPerform, formatInrFromPaise, getPermissionScope, ReportService, type ServiceContext } from "@esperance/ba";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { EosBarChart } from "@/components/charts/lazy-charts";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { ChartSkeleton } from "@/components/skeletons";
@@ -41,9 +41,9 @@ async function PipelineSummaryCard({ ctx }: { ctx: ServiceContext }) {
 }
 
 export default async function ReportsPage() {
-  const ctx = await requireServiceContext({ requiredAction: "report:export" });
+  const ctx = await requirePageAccess("/reports");
   const canLeadReports = canPerform(ctx.actor, "lead:read");
-  const canDealReports = canPerform(ctx.actor, "deal:read") && ctx.actor.role !== "sdr";
+  const canDealReports = ["own", "team", "all"].includes(getPermissionScope(ctx.actor, "deal:read"));
   const canHrReports = canPerform(ctx.actor, "employee:manage_hr");
   const canAttendanceReports = canPerform(ctx.actor, "attendance:read_team");
 
@@ -51,7 +51,7 @@ export default async function ReportsPage() {
     {
       group: "Sales & Excel Imports",
       reports: [
-        { key: "sales_stats", title: "Sales Work Statistics", desc: "Validated calls, meetings, conversion rates, and upload quality.", allowed: ctx.actor.role !== "hr" },
+        { key: "sales_stats", title: "Sales Work Statistics", desc: "Validated calls, meetings, conversion rates, and upload quality.", allowed: canPerform(ctx.actor, "activity:read") },
         { key: "leads", title: "Lead Generation & Source Report", desc: "Lead counts, statuses, and source attribution.", allowed: canLeadReports }
       ]
     },

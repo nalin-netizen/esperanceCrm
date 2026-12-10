@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { AttendanceService, LeavePolicyService, LeaveService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrLeaveView } from "@/features/hr/hr-leave-view";
 
 export const metadata: Metadata = { title: "Leave & Policies" };
 export const dynamic = "force-dynamic";
 
 export default async function HrLeavePage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "leave_policy:manage",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/leave");
 
   const [leaveTypes, balances, leaveRequests, compOffs, holidays, employees] = await Promise.all([
     LeavePolicyService.listLeaveTypes(ctx),

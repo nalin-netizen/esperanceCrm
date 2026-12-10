@@ -1,8 +1,10 @@
 import {
+  canAccessPage,
   canPerform,
+  findPageDefinition,
+  getHomePath,
   ROLE_DASHBOARD_PATHS,
   type ActorContext,
-  type AppRole,
   type PermissionAction
 } from "@esperance/ba/shared";
 
@@ -13,7 +15,6 @@ export interface NavLeafItem {
   icon: string;
   order: number;
   requiredAction?: PermissionAction;
-  allowedRoles?: AppRole[];
   hrefForActor?: (actor: ActorContext) => string;
   activePaths?: string[];
 }
@@ -25,7 +26,6 @@ export interface NavItem {
   icon: string;
   order: number;
   requiredAction?: PermissionAction;
-  allowedRoles?: AppRole[];
   hrefForActor?: (actor: ActorContext) => string;
   activePaths?: string[];
   children?: NavLeafItem[];
@@ -48,7 +48,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         id: "workspace.dashboard",
         label: "Dashboard",
         href: "/dashboard",
-        hrefForActor: (actor) => ROLE_DASHBOARD_PATHS[actor.role] ?? "/dashboard",
+        hrefForActor: (actor) => getHomePath(actor, ROLE_DASHBOARD_PATHS),
         icon: "LayoutDashboard",
         order: 1
       },
@@ -94,8 +94,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/employees",
         icon: "Users",
         order: 1,
-        requiredAction: "employee:read_directory",
-        allowedRoles: ["admin", "ops_manager", "manager", "hr"]
+        requiredAction: "employee:read_directory"
       },
       {
         id: "org.hierarchy",
@@ -103,8 +102,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/organization/hierarchy",
         icon: "Network",
         order: 2,
-        requiredAction: "employee:read_directory",
-        allowedRoles: ["admin", "ops_manager", "manager", "hr"]
+        requiredAction: "employee:read_directory"
       },
       {
         id: "org.teams",
@@ -112,8 +110,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/teams",
         icon: "Building2",
         order: 3,
-        requiredAction: "employee:read_directory",
-        allowedRoles: ["admin", "ops_manager", "manager", "hr"]
+        requiredAction: "employee:read_directory"
       }
     ]
   },
@@ -127,7 +124,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "CRM",
         icon: "Target",
         order: 1,
-        allowedRoles: ["admin", "ops_manager", "manager", "sdr", "bdm", "sales"],
         children: [
           { id: "biz.crm.leads", label: "Leads", href: "/leads", icon: "Target", order: 1, requiredAction: "lead:read" },
           { id: "biz.crm.clients", label: "Clients", href: "/clients", icon: "Building2", order: 2, requiredAction: "client:read" },
@@ -143,7 +139,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "Sales",
         icon: "Briefcase",
         order: 2,
-        allowedRoles: ["admin", "ops_manager", "manager", "bdm", "sales"],
         children: [
           { id: "biz.sales.deals", label: "Sales Pipeline", href: "/deals", icon: "Briefcase", order: 1, requiredAction: "deal:read" },
           { id: "biz.sales.proposals", label: "Proposals", href: "/proposals", icon: "FileText", order: 2, requiredAction: "proposal:manage" }
@@ -154,7 +149,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "Operations",
         icon: "CheckCircle2",
         order: 3,
-        allowedRoles: ["admin", "ops_manager", "manager", "bdm", "sales"],
         children: [
           { id: "biz.ops.onboarding", label: "Client Onboarding", href: "/onboarding", icon: "CheckCircle2", order: 1, requiredAction: "onboarding:finalize" }
         ]
@@ -172,8 +166,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/hr/onboarding",
         icon: "UserPlus",
         order: 1,
-        requiredAction: "onboarding:read",
-        allowedRoles: ["admin", "hr"]
+        requiredAction: "onboarding:read"
       },
       {
         id: "hr.recruitment",
@@ -182,7 +175,6 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         icon: "UserCheck",
         order: 2,
         requiredAction: "hiring:read",
-        allowedRoles: ["admin", "hr"],
         activePaths: ["/hr"]
       },
       {
@@ -190,12 +182,11 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         label: "Attendance & Leave",
         icon: "CalendarCheck2",
         order: 3,
-        allowedRoles: ["admin", "hr", "ops_manager", "manager"],
         children: [
-          { id: "hr.att.team", label: "Team Attendance", href: "/manager/team-attendance", icon: "Clock", order: 1, requiredAction: "attendance:read_team", allowedRoles: ["manager"] },
-          { id: "hr.att.ops", label: "Attendance Ops", href: "/admin/attendance", icon: "CalendarCheck2", order: 2, requiredAction: "attendance:read_team", allowedRoles: ["admin", "hr", "ops_manager"] },
-          { id: "hr.att.availability", label: "Live Availability", href: "/admin/employee-availability", icon: "Activity", order: 3, requiredAction: "availability:read", allowedRoles: ["admin", "hr", "ops_manager", "manager"] },
-          { id: "hr.att.leave", label: "Leave & Policies", href: "/hr/leave", icon: "CalendarCheck2", order: 4, requiredAction: "leave_policy:manage", allowedRoles: ["admin", "hr"] }
+          { id: "hr.att.team", label: "Team Attendance", href: "/manager/team-attendance", icon: "Clock", order: 1, requiredAction: "attendance:read_team" },
+          { id: "hr.att.ops", label: "Attendance Ops", href: "/admin/attendance", icon: "CalendarCheck2", order: 2, requiredAction: "attendance:read_team" },
+          { id: "hr.att.availability", label: "Live Availability", href: "/admin/employee-availability", icon: "Activity", order: 3, requiredAction: "availability:read" },
+          { id: "hr.att.leave", label: "Leave & Policies", href: "/hr/leave", icon: "CalendarCheck2", order: 4, requiredAction: "leave_policy:manage" }
         ]
       },
       {
@@ -204,19 +195,17 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/hr/payroll",
         icon: "Wallet",
         order: 4,
-        requiredAction: "payroll:read",
-        allowedRoles: ["admin", "hr"]
+        requiredAction: "payroll:read"
       },
       {
         id: "hr.docs-letters",
         label: "Documents & Letters",
         icon: "FileText",
         order: 5,
-        allowedRoles: ["admin", "hr"],
         children: [
-          { id: "hr.docs.vault", label: "Employee Documents", href: "/hr/documents", icon: "FileText", order: 1, requiredAction: "hr_document:manage", allowedRoles: ["admin", "hr"] },
-          { id: "hr.docs.idcards", label: "Employee ID Cards", href: "/hr/id-cards", icon: "CreditCard", order: 2, requiredAction: "id_card:generate", allowedRoles: ["admin", "hr"] },
-          { id: "hr.docs.letters", label: "Letters & Policies", href: "/hr/letters", icon: "FileText", order: 3, requiredAction: "hr_letter:manage", allowedRoles: ["admin", "hr"] }
+          { id: "hr.docs.vault", label: "Employee Documents", href: "/hr/documents", icon: "FileText", order: 1, requiredAction: "hr_document:manage" },
+          { id: "hr.docs.idcards", label: "Employee ID Cards", href: "/hr/id-cards", icon: "CreditCard", order: 2, requiredAction: "id_card:generate" },
+          { id: "hr.docs.letters", label: "Letters & Policies", href: "/hr/letters", icon: "FileText", order: 3, requiredAction: "hr_letter:manage" }
         ]
       },
       {
@@ -225,8 +214,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/hr/offboarding",
         icon: "Briefcase",
         order: 6,
-        requiredAction: "offboarding:manage",
-        allowedRoles: ["admin", "hr", "ops_manager"]
+        requiredAction: "offboarding:manage"
       }
     ]
   },
@@ -249,8 +237,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/my-performance",
         icon: "TrendingUp",
         order: 2,
-        requiredAction: "kpi:read",
-        allowedRoles: ["ops_manager", "manager", "hr", "sdr", "bdm", "sales"]
+        requiredAction: "kpi:read"
       },
       {
         id: "perf.team-performance",
@@ -258,8 +245,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/performance",
         icon: "Gauge",
         order: 3,
-        requiredAction: "kpi:read",
-        allowedRoles: ["admin", "ops_manager", "manager", "hr"]
+        requiredAction: "kpi:read"
       },
       {
         id: "perf.reports",
@@ -282,27 +268,36 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         href: "/audit-logs",
         icon: "ShieldCheck",
         order: 1,
-        requiredAction: "audit:read",
-        allowedRoles: ["admin", "ops_manager"]
+        requiredAction: "audit:read"
       },
       {
         id: "admin.settings",
-        label: "Settings & Permissions",
+        label: "Settings",
         href: "/settings",
         icon: "Settings",
         order: 2,
         requiredAction: "settings:manage"
-      }
+      },
+      { id: "admin.roles", label: "Roles & Permissions", href: "/admin/roles", icon: "ShieldCheck", order: 3, requiredAction: "user:manage_roles" },
+      { id: "admin.employee-access", label: "Employee Access", href: "/admin/employee-access", icon: "UserCheck", order: 4, requiredAction: "user:manage_roles" },
+      { id: "admin.managers", label: "Managers", href: "/admin/managers", icon: "Users", order: 5, requiredAction: "user:manage_roles" }
     ]
   }
 ];
 
+/**
+ * A link is shown when the central page registry lets the actor open it (the
+ * same check the page guard runs). Unregistered links fall back to their
+ * requiredAction. Grouping parents without an href show when a child does.
+ */
 function isNavEntryAuthorized(
   actor: ActorContext,
-  entry: { requiredAction?: PermissionAction; allowedRoles?: AppRole[] }
+  entry: { href?: string; requiredAction?: PermissionAction; children?: unknown[] },
+  resolvedHref?: string
 ): boolean {
-  if (entry.allowedRoles && !entry.allowedRoles.includes(actor.role)) {
-    return false;
+  const href = resolvedHref ?? entry.href;
+  if (href && findPageDefinition(href)) {
+    return canAccessPage(actor, href);
   }
   if (entry.requiredAction && !canPerform(actor, entry.requiredAction)) {
     return false;
@@ -317,13 +312,14 @@ export function getAuthorizedNavigation(actor: ActorContext): NavGroup[] {
     .map((group) => {
       const items: NavItem[] = [];
       for (const rawItem of group.items.slice().sort((a, b) => a.order - b.order)) {
-        if (!isNavEntryAuthorized(actor, rawItem)) continue;
+        const resolvedHref = rawItem.hrefForActor ? rawItem.hrefForActor(actor) : rawItem.href;
+        if (!isNavEntryAuthorized(actor, rawItem, resolvedHref)) continue;
 
         if (rawItem.children && rawItem.children.length > 0) {
           const authorizedChildren = rawItem.children
             .slice()
             .sort((a, b) => a.order - b.order)
-            .filter((child) => isNavEntryAuthorized(actor, child))
+            .filter((child) => isNavEntryAuthorized(actor, child, child.hrefForActor ? child.hrefForActor(actor) : child.href))
             .map(({ hrefForActor, ...child }) => ({
               ...child,
               href: hrefForActor ? hrefForActor(actor) : child.href

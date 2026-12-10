@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
-import { canPerform, DealService, type DealStage } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { canPerform, DealService, type DealStage, getPermissionScope } from "@esperance/ba";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { DealsView } from "@/features/commercial/deals-view";
 
@@ -15,10 +15,7 @@ export default async function DealsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "deal:read",
-    allowedRoles: ["admin", "ops_manager", "manager", "bdm", "sales"]
-  });
+  const ctx = await requirePageAccess("/deals");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const view = firstParam(params.view) === "table" ? "table" : "kanban";
@@ -26,7 +23,7 @@ export default async function DealsPage({
   const search = firstParam(params.q);
   const archivedOnly = firstParam(params.archived) === "1";
   const canWrite = canPerform(ctx.actor, "deal:write");
-  const canRestore = ctx.actor.role === "admin" || ctx.actor.role === "ops_manager";
+  const canRestore = getPermissionScope(ctx.actor, "deal:write") === "all";
 
   // Only the active view is fetched. The board loads a bounded slice per stage
   // with exact column totals; the table is paged/filtered in the database.

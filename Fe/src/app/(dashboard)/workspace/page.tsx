@@ -16,7 +16,7 @@ import { ROLE_DASHBOARD_PATHS, WorkItemService, canPerform, toIstDateString, typ
 import { PageHeader, PriorityBadge } from "@/components/shared/kpi-card";
 import { Badge, Card, CardContent, CardHeader, CardTitle, EmptyState } from "@/components/ui/primitives";
 import { ButtonLink } from "@/components/ui/button-link";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { cn } from "@/lib/utils";
 import { WorkspaceDock } from "@/features/workspace/workspace-dock";
 import { WorkspaceQuickAdd } from "@/features/workspace/workspace-quick-add";
@@ -33,7 +33,7 @@ function greeting(): string {
 }
 
 export default async function MyWorkspacePage() {
-  const ctx = await requireServiceContext();
+  const ctx = await requirePageAccess("/workspace");
   const todayIst = toIstDateString();
   const items = await WorkItemService.listMine(ctx);
   const planner = await WorkItemService.planner(ctx, { from: todayIst, to: addDays(todayIst, 7) }, items);

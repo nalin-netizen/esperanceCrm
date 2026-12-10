@@ -10,7 +10,7 @@ import {
   type LeadTemperature,
   type LeadWorkflowStatus
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { LeadsView } from "@/features/crm/leads-view";
 
@@ -40,7 +40,7 @@ export default async function LeadsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "lead:read" });
+  const ctx = await requirePageAccess("/leads");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const view = firstParam(params.view) === "board" ? "board" : "table";

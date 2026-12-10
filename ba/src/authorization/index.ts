@@ -13,6 +13,10 @@ import {
   type PermissionCatalogItem
 } from "./matrix";
 
+export * from "./resolver";
+export * from "./custom-roles";
+export * from "./page-registry";
+
 export {
   ALL_PERMISSION_ACTIONS,
   canPerform,
@@ -42,7 +46,7 @@ export function requirePermission(actor: ActorContext, action: PermissionAction)
   if (scope === "none") {
     throw new AppError(
       "FORBIDDEN",
-      `Role "${actor.role}" is not authorized to perform "${action}".`,
+      `Role "${actor.customRole?.name ?? actor.role}" is not authorized to perform "${action}".`,
       403
     );
   }

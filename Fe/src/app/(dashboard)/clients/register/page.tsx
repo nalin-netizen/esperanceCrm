@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LeadService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { ProspectWizard } from "@/features/crm/prospect-wizard";
 
 export const metadata: Metadata = { title: "Register Prospect" };
@@ -11,7 +11,7 @@ export default async function RegisterProspectPage({
 }: {
   searchParams: Promise<{ leadId?: string }>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "client:register_prospect" });
+  const ctx = await requirePageAccess("/clients/register");
   const params = await searchParams;
   const leadsRes = await LeadService.listLeads(ctx, { page: 1, pageSize: 100 });
   const preselected = params.leadId

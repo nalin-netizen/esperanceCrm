@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { canPerform, NotificationService, type ActorContext, type ServiceContext } from "@esperance/ba";
+import { canPerform, getPermissionScope, NotificationService, type ActorContext, type ServiceContext } from "@esperance/ba";
 import { QuickCreate, type QuickCreateLink } from "@/features/workspace/quick-create";
 import { AppShell } from "@/components/layout/app-shell";
 import { getAuthorizedNavigation } from "@/lib/navigation";
@@ -54,7 +54,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <QuickCreate
           key="quick-create"
           links={quickCreateLinks(ctx.actor)}
-          canAssign={["admin", "ops_manager", "manager", "hr"].includes(ctx.actor.role)}
+          canAssign={["limited", "team", "all"].includes(getPermissionScope(ctx.actor, "employee:read_directory"))}
         />
       }
       notificationBadge={

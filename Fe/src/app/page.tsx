@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
-import { getDefaultDashboardPath } from "@esperance/ba";
+import { getHomePath, ROLE_DASHBOARD_PATHS } from "@esperance/ba";
 import { getOptionalServiceContext } from "@/lib/supabase/server";
 
 export default async function HomePage() {
   const ctx = await getOptionalServiceContext();
-  redirect(ctx ? getDefaultDashboardPath(ctx.actor.role, ctx.actor.mustChangePassword) : "/login");
+  if (!ctx) redirect("/login");
+  redirect(ctx.actor.mustChangePassword ? "/change-password" : getHomePath(ctx.actor, ROLE_DASHBOARD_PATHS));
 }

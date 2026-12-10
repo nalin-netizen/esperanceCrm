@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { canPerform, HRService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrDocumentsView } from "@/features/hr/hr-documents-view";
 
 export const metadata: Metadata = { title: "HR Document Vault" };
 export const dynamic = "force-dynamic";
 
 export default async function HrDocumentsPage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "hr_document:manage",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/documents");
 
   const canVerify = canPerform(ctx.actor, "hr_document:manage");
   const [documents, categories, employees] = await Promise.all([

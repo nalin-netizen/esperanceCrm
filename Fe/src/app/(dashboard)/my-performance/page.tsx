@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { KPIService, PerformanceService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { EmployeePerformanceView } from "@/features/performance/employee-performance-view";
 
@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 type SearchParams = Promise<{ period?: string; anchor?: string }>;
 
 export default async function MyPerformancePage({ searchParams }: { searchParams: SearchParams }) {
-  const ctx = await requireServiceContext({ requiredAction: "kpi:read" });
+  const ctx = await requirePageAccess("/my-performance");
   const sp = await searchParams;
   const period = { periodType: sp.period, anchor: sp.anchor };
   const historyType = sp.period === "week" || sp.period === "quarter" ? sp.period : "month";

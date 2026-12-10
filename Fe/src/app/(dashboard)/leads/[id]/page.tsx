@@ -13,7 +13,7 @@ import {
   TagService,
   UserService
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import {
   LeadTemperatureBadge,
   PageHeader,
@@ -34,7 +34,7 @@ type LeadDetail = Awaited<ReturnType<typeof LeadService.getLeadDetail>>;
 
 /** One load per request, shared by generateMetadata and the page. Accepts "esp-l-000001" or a legacy UUID. */
 const loadLead = cache(async (param: string): Promise<RecordLoad<LeadDetail>> => {
-  const ctx = await requireServiceContext({ requiredAction: "lead:read" });
+  const ctx = await requirePageAccess("/leads/[id]");
   try {
     const ref = await RecordRefService.resolve(ctx, "lead", param);
     if (ref.status === "not_found") return { status: "unavailable" };
@@ -60,7 +60,7 @@ export default async function LeadDetailPage({ params }: Params) {
   const canonical = routes.lead({ id: lead.id, code: lead.lead_code });
   if (canonical !== `/leads/${id}`) redirect(canonical);
 
-  const ctx = await requireServiceContext({ requiredAction: "lead:read" });
+  const ctx = await requirePageAccess("/leads/[id]");
   const assignmentIds = assignments.flatMap((a) => [
     a.previous_handler_id as string | null | undefined,
     a.new_handler_id as string | null | undefined

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, ClientService, TagService, UserService, type ClientStatus, type OnboardingStatus } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { ClientsDirectoryView } from "@/features/crm/clients-directory-view";
 import { CLIENT_VIEW_KEYS, type ClientViewKey } from "@/features/crm/client-views";
@@ -25,7 +25,7 @@ export default async function ClientsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "client:read" });
+  const ctx = await requirePageAccess("/clients");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const view = oneOf(params.view, CLIENT_VIEW_KEYS) ?? "all";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ROLE_DASHBOARD_PATHS, type ActorContext, type AppRole } from "@esperance/ba";
+import { ALL_PERMISSION_ACTIONS, ROLE_DASHBOARD_PATHS, type ActorContext, type AppRole } from "@esperance/ba";
 import { flattenAuthorizedNavigationLinks, getAuthorizedNavigation } from "@/lib/navigation";
 import { buildBreadcrumbs } from "@/lib/breadcrumbs";
 
@@ -38,7 +38,10 @@ describe("Centralized Two-Level Navigation & Seven Role Workspaces", () => {
     expect(hrefs).not.toContain("/proposals");
     expect(hrefs).not.toContain("/transfers");
     expect(hrefs).not.toContain("/settings");
-    expect(hrefs).not.toContain("/audit-logs");
+    // HR holds audit:read "limited" (AuditService filters to HR entities); the
+    // sidebar now follows the page guard instead of a separate role list.
+    expect(hrefs).toContain("/audit-logs");
+    expect(hrefs).not.toContain("/admin/roles");
   });
 
   it("hides deals, final onboarding, directory, and admin settings from SDR", () => {
@@ -124,5 +127,29 @@ describe("Centralized Two-Level Navigation & Seven Role Workspaces", () => {
     expect(flatHrefs("manager")).not.toContain("/settings");
     expect(flatHrefs("manager")).not.toContain("/audit-logs");
     expect(flatHrefs("manager")).not.toContain("/hr");
+  });
+
+  it("builds the sidebar for a custom role from its effective permissions only", () => {
+    const qa: ActorContext = {
+      ...actor("sdr"),
+      customRole: { id: "r1", name: "QA Designer" },
+      effectivePermissions: Object.fromEntries(
+        ALL_PERMISSION_ACTIONS.map((a) => [a, ["attendance:self", "daily_update:submit"].includes(a) ? "own" : "none"])
+      )
+    };
+    const hrefs = flattenAuthorizedNavigationLinks(getAuthorizedNavigation(qa)).map((i) => i.href);
+    expect(hrefs).toContain("/workspace");
+    expect(hrefs).toContain("/my-attendance");
+    expect(hrefs).toContain("/daily-updates");
+    for (const denied of ["/leads", "/clients", "/deals", "/hr/payroll", "/settings", "/admin/roles", "/audit-logs", "/sdr/dashboard", "/employees"]) {
+      expect(hrefs).not.toContain(denied);
+    }
+  });
+
+  it("shows the access administration pages only to Admin", () => {
+    expect(flatHrefs("admin")).toEqual(expect.arrayContaining(["/admin/roles", "/admin/employee-access", "/admin/managers"]));
+    for (const role of ["ops_manager", "manager", "hr", "sdr", "bdm", "sales"] as AppRole[]) {
+      expect(flatHrefs(role)).not.toContain("/admin/roles");
+    }
   });
 });

@@ -188,6 +188,8 @@ export interface ActorContext {
   mustChangePassword: boolean;
   permissionRevision?: number;
   effectivePermissions?: Record<string, AccessScope>;
+  /** Dynamic custom role replacing the template role's application permissions. */
+  customRole?: { id: string; name: string } | null;
 }
 
 export interface PaginatedResult<T> {

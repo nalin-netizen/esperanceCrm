@@ -31,4 +31,5 @@ export * from "./hr-lifecycle.service";
 export * from "./employee-banking.service";
 export * from "./presence.service";
 export * from "./performance.service";
+export * from "./custom-role.service";
 export { aggregateDealsByStage } from "./aggregates";

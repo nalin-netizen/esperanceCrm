@@ -9,7 +9,7 @@ import {
   type EmployeeAccountStatus,
   type EmploymentStatus
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { ButtonLink } from "@/components/ui/button-link";
@@ -36,10 +36,7 @@ export default async function EmployeesPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "employee:read_directory",
-    allowedRoles: ["admin", "ops_manager", "manager", "hr"]
-  });
+  const ctx = await requirePageAccess("/employees");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const search = firstParam(params.q);

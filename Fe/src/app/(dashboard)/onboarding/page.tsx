@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, OnboardingService, SettingsService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { FinalOnboardingWizard } from "@/features/onboarding/final-onboarding-wizard";
 
@@ -13,7 +13,7 @@ export default async function OnboardingPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "onboarding:finalize" });
+  const ctx = await requirePageAccess("/onboarding");
   const params = await searchParams;
   const handoverStatus = firstParam(params.queue) === "completed" ? "completed" : "awaiting_handover";
 

@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { canPerform, HrLettersAndPoliciesService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrLettersAndPoliciesView } from "@/features/hr/hr-letters-policies-view";
 
 export const metadata: Metadata = { title: "HR Letters & Policies" };
 export const dynamic = "force-dynamic";
 
 export default async function HrLettersPage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "hr_letter:manage",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/letters");
 
   const [templates, letters, policies, acknowledgements, employees] = await Promise.all([
     HrLettersAndPoliciesService.listLetterTemplates(ctx, true),

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { AppError, canPerform, KPIService, PerformanceService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { ErrorState } from "@/components/ui/primitives";
@@ -18,7 +18,7 @@ type Props = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function EmployeePerformancePage({ params, searchParams }: Props) {
-  const ctx = await requireServiceContext({ requiredAction: "kpi:read" });
+  const ctx = await requirePageAccess("/performance/[employeeId]");
   const { employeeId } = await params;
   const sp = await searchParams;
   if (!UUID_RE.test(employeeId)) notFound();

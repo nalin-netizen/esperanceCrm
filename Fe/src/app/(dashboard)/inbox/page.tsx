@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { WorkItemService, toIstDateString } from "@esperance/ba";
 import { PageHeader } from "@/components/shared/kpi-card";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { InboxView } from "@/features/workspace/inbox-view";
 import { WorkspaceDock } from "@/features/workspace/workspace-dock";
@@ -16,7 +16,7 @@ export default async function InboxPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext();
+  const ctx = await requirePageAccess("/inbox");
   const params = await searchParams;
   const showArchived = firstParam(params.view) === "archived";
   const [items, archived] = await Promise.all([

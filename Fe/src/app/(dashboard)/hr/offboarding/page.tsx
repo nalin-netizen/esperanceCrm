@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, HrLifecycleService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrOffboardingView } from "@/features/hr/hr-offboarding-view";
 
 export const metadata: Metadata = { title: "Assets, Reviews & Offboarding" };
@@ -11,10 +11,7 @@ export default async function HrOffboardingPage({
 }: {
   searchParams: Promise<{ resignationId?: string }>;
 }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "offboarding:manage",
-    allowedRoles: ["admin", "hr", "ops_manager"]
-  });
+  const ctx = await requirePageAccess("/hr/offboarding");
   const params = await searchParams;
 
   const canManageRoles = canPerform(ctx.actor, "user:manage_roles");

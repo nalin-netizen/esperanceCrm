@@ -9,13 +9,20 @@ export class SettingsService {
     assertActiveActor(ctx.actor);
     const cacheKey = ctx.actor.role === "admin" ? "ref:settings:admin" : "ref:settings:std";
     return cachedRefValue(cacheKey, 30_000, async () => {
-      const res = await ctx.db.from("application_settings").select("*").order("key", { ascending: true });
+      const res = await ctx.db
+        .from("application_settings")
+        .select("*")
+        .neq("key", "rbac_custom_roles")
+        .order("key", { ascending: true });
       return unwrapSupabaseError({ data: res.data ?? [], error: res.error }, "Unable to load application settings");
     });
   }
 
   static async updateSetting(ctx: ServiceContext, key: string, value: Record<string, unknown>, reason: string) {
     requirePermission(ctx.actor, "settings:manage");
+    if (key === "rbac_custom_roles") {
+      throw new AppError("FORBIDDEN", "Roles are managed at /admin/roles, not through generic settings.", 403);
+    }
     const beforeRes = await ctx.db.from("application_settings").select("*").eq("key", key).maybeSingle();
     const res = await ctx.db
       .from("application_settings")

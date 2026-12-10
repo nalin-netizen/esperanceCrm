@@ -10,7 +10,7 @@ import {
   TeamService,
   UserService
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { OnboardingFormView } from "@/features/hr/onboarding/onboarding-form-view";
 
 export const metadata: Metadata = { title: "Employee Onboarding" };
@@ -19,10 +19,7 @@ export const dynamic = "force-dynamic";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default async function HrOnboardingPage({ searchParams }: { searchParams: Promise<{ id?: string; new?: string }> }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "onboarding:read",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/onboarding");
   const params = await searchParams;
   const can = (a: Parameters<typeof canPerform>[1]) => canPerform(ctx.actor, a);
 
