@@ -36,11 +36,16 @@ export function buildBreadcrumbs(pathname: string, recordTitle: string | null): 
 
   const crumbs: Crumb[] = [];
   const section = MODULE_SECTIONS[moduleSeg];
-  if (section) crumbs.push({ label: section });
-  crumbs.push({ label: moduleLabel, href: `/${moduleSeg}` });
+  if (section && section !== moduleLabel) crumbs.push({ label: section });
+  crumbs.push({
+    label: moduleLabel,
+    href: moduleSeg === "organization" ? "/organization/hierarchy" : `/${moduleSeg}`
+  });
 
   if (childSeg) {
-    crumbs.push({ label: MODULE_LABELS[childSeg] ?? recordTitle ?? "Details" });
+    crumbs.push({
+      label: MODULE_LABELS[childSeg] ?? recordTitle ?? "Details"
+    });
   }
   // The current page is never a link.
   const last = crumbs[crumbs.length - 1];

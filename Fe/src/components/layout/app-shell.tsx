@@ -45,7 +45,7 @@ import {
   X
 } from "lucide-react";
 import { MESSAGES, ROLE_DASHBOARD_PATHS, ROLE_LABELS, ROLE_SHORT_LABELS, routes, type ActorContext } from "@esperance/ba/shared";
-import type { NavGroup } from "@/lib/navigation";
+import { flattenAuthorizedNavigationLinks, type NavGroup, type NavItem } from "@/lib/navigation";
 import { buildBreadcrumbs } from "@/lib/breadcrumbs";
 import { RecordTitleProvider, useRecordTitle } from "@/components/layout/record-crumb";
 import { ActorProvider } from "@/components/shared/permission-guard";
@@ -119,6 +119,7 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [profileOpen, setProfileOpen] = React.useState(false);
   const [expandedGroups, setExpandedGroups] = React.useState<Record<string, boolean>>({});
+  const [expandedParents, setExpandedParents] = React.useState<Record<string, boolean>>({});
 
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState("");
@@ -243,6 +244,38 @@ export function AppShell({
     setExpandedGroups((prev) => ({ ...prev, [title]: prev[title] === false }));
   };
 
+  const toggleParent = (id: string) => {
+    setExpandedParents((prev) => ({ ...prev, [id]: prev[id] !== true }));
+  };
+
+  const isHrefActive = React.useCallback(
+    (href: string, exactOnly = false) => {
+      const cleanHref = href.split("?")[0] ?? href;
+      if (pathname === cleanHref) return true;
+      if (exactOnly || cleanHref === "/hr" || cleanHref.endsWith("/dashboard")) return false;
+      return pathname.startsWith(`${cleanHref}/`);
+    },
+    [pathname]
+  );
+
+  React.useEffect(() => {
+    const activeParentIds: string[] = [];
+    for (const g of navGroups) {
+      for (const item of g.items) {
+        if (item.children?.some((c) => isHrefActive(c.href))) {
+          activeParentIds.push(item.id);
+        }
+      }
+    }
+    if (activeParentIds.length > 0) {
+      setExpandedParents((prev) => {
+        const next = { ...prev };
+        for (const id of activeParentIds) next[id] = true;
+        return next;
+      });
+    }
+  }, [navGroups, isHrefActive]);
+
   const initials = actor.fullName
     .split(" ")
     .filter(Boolean)
@@ -253,18 +286,92 @@ export function AppShell({
   const matchingPages = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    return navGroups
-      .flatMap((g) => g.items)
+    return flattenAuthorizedNavigationLinks(navGroups)
       .filter((i) => i.label.toLowerCase().includes(q))
-      .slice(0, 5);
+      .slice(0, 6);
   }, [navGroups, searchQuery]);
+
+  const renderNavLeaf = (href: string, label: string, iconName: string, isCollapsed: boolean, nested = false) => {
+    const Icon = ICON_MAP[iconName] ?? LayoutDashboard;
+    const active = isHrefActive(href);
+    return (
+      <Link
+        href={href}
+        onClick={() => setMobileOpen(false)}
+        title={isCollapsed ? label : undefined}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-150",
+          nested && !isCollapsed && "pl-8 text-[12.5px]",
+          active
+            ? "bg-accent text-accent-foreground"
+            : "text-secondary-foreground hover:bg-[var(--hover-bg)] hover:text-foreground",
+          isCollapsed && "justify-center px-2"
+        )}
+      >
+        <Icon
+          className={cn(
+            nested ? "h-4 w-4 shrink-0 stroke-[1.75]" : "h-5 w-5 shrink-0 stroke-[1.75]",
+            active ? "text-accent-foreground" : "text-muted-foreground"
+          )}
+        />
+        {!isCollapsed ? <span className="truncate">{label}</span> : null}
+      </Link>
+    );
+  };
+
+  const renderNavItem = (item: NavItem, isCollapsed: boolean) => {
+    if (!item.children || item.children.length === 0) {
+      if (!item.href) return null;
+      return <li key={item.id}>{renderNavLeaf(item.href, item.label, item.icon, isCollapsed)}</li>;
+    }
+
+    const childActive = item.children.some((c) => isHrefActive(c.href));
+    if (isCollapsed) {
+      const firstChild = item.children[0];
+      if (!firstChild) return null;
+      return <li key={item.id}>{renderNavLeaf(firstChild.href, item.label, item.icon, true)}</li>;
+    }
+
+    const open = expandedParents[item.id] === true || childActive;
+    const Icon = ICON_MAP[item.icon] ?? LayoutDashboard;
+
+    return (
+      <li key={item.id} className="space-y-0.5">
+        <button
+          type="button"
+          onClick={() => toggleParent(item.id)}
+          aria-expanded={open}
+          className={cn(
+            "flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-150",
+            childActive
+              ? "bg-[var(--hover-bg)] text-foreground"
+              : "text-secondary-foreground hover:bg-[var(--hover-bg)] hover:text-foreground"
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2.5">
+            <Icon className={cn("h-5 w-5 shrink-0 stroke-[1.75]", childActive ? "text-primary" : "text-muted-foreground")} />
+            <span className="truncate">{item.label}</span>
+          </span>
+          {open ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+        </button>
+        {open ? (
+          <ul className="space-y-0.5">
+            {item.children.map((child) => (
+              <li key={child.id}>{renderNavLeaf(child.href, child.label, child.icon, false, true)}</li>
+            ))}
+          </ul>
+        ) : null}
+      </li>
+    );
+  };
 
   const renderSidebarLinks = (isCollapsed: boolean) => (
     <nav aria-label="Primary navigation" className="flex-1 space-y-4 overflow-y-auto px-2.5 py-3">
       {navGroups.map((group) => {
         const isGroupOpen = expandedGroups[group.title] !== false;
         return (
-          <div key={group.title}>
+          <div key={group.id}>
             {!isCollapsed ? (
               <button
                 type="button"
@@ -277,38 +384,7 @@ export function AppShell({
             ) : null}
             {isGroupOpen || isCollapsed ? (
               <ul className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = ICON_MAP[item.icon] ?? LayoutDashboard;
-                  const isDashboardHref = item.href.endsWith("/dashboard");
-                  const isActive =
-                    pathname === item.href ||
-                    (!isDashboardHref && !pathname.endsWith("/dashboard") && pathname.startsWith(`${item.href}/`));
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        onClick={() => setMobileOpen(false)}
-                        title={isCollapsed ? item.label : undefined}
-                        aria-current={isActive ? "page" : undefined}
-                        className={cn(
-                          "flex items-center gap-2.5 rounded-[6px] px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-150",
-                          isActive
-                            ? "bg-accent text-accent-foreground"
-                            : "text-secondary-foreground hover:bg-[var(--hover-bg)] hover:text-foreground",
-                          isCollapsed && "justify-center px-2"
-                        )}
-                      >
-                        <Icon
-                          className={cn(
-                            "h-5 w-5 shrink-0 stroke-[1.75]",
-                            isActive ? "text-accent-foreground" : "text-muted-foreground"
-                          )}
-                        />
-                        {!isCollapsed ? <span className="truncate">{item.label}</span> : null}
-                      </Link>
-                    </li>
-                  );
-                })}
+                {group.items.map((item) => renderNavItem(item, isCollapsed))}
               </ul>
             ) : null}
           </div>

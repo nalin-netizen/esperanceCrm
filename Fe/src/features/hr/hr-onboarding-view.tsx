@@ -23,13 +23,11 @@ import {
 
 const STEPS = [
   "Personal Information",
-  "Employment Details",
+  "Employment Information",
   "Education & Experience",
-  "Identity & Documents",
-  "Bank Account Details",
-  "Salary & Compensation",
-  "Letters & ID Card",
-  "Role & Auth Setup",
+  "Documents & Banking",
+  "Compensation & Letters",
+  "Role & Authentication",
   "Review & Complete"
 ] as const;
 
@@ -75,7 +73,8 @@ export function HrOnboardingView({
 }) {
   const [records, setRecords] = React.useState<Row[]>(initialRecords);
   const [selected, setSelected] = React.useState<Row | null>(initialRecords[0] ?? null);
-  const [step, setStep] = React.useState<number>(Math.min(9, Math.max(1, Number(initialRecords[0]?.current_step ?? 1))));
+  const [step, setStep] = React.useState<number>(Math.min(7, Math.max(1, Number(initialRecords[0]?.current_step ?? 1))));
+  const [showOptionalPersonal, setShowOptionalPersonal] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [deptDrawer, setDeptDrawer] = React.useState(false);
   const [deptForm, setDeptForm] = React.useState({ name: "", code: "", description: "" });
@@ -161,7 +160,7 @@ export function HrOnboardingView({
     setSelected(r);
     setActivatedBanner(null);
     const d = ((r?.draft_payload ?? {}) as Record<string, unknown>);
-    setStep(r ? Math.min(9, Math.max(1, Number(r.current_step ?? 1))) : 1);
+    setStep(r ? Math.min(7, Math.max(1, Number(r.current_step ?? 1))) : 1);
     setForm({
       fullName: String(r?.full_name ?? ""),
       preferredName: String(d.preferredName ?? ""),
@@ -286,7 +285,7 @@ export function HrOnboardingView({
     <div className="space-y-6">
       <PageHeader
         title="Employee Onboarding"
-        description="9-step persistent Supabase + private Cloudflare R2 employee onboarding with live section status, documents, encrypted banking, and Admin account activation."
+        description="7-step persistent Supabase + private Cloudflare R2 employee onboarding with documents, encrypted banking, live section verification, and Admin-controlled activation."
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" onClick={() => setDeptDrawer(true)}>
@@ -387,28 +386,39 @@ export function HrOnboardingView({
               </div>
             ) : null}
 
-            {/* Step 1: Personal Information */}
+            {/* Step 1: Personal Information (required first, optional expandable) */}
             {step === 1 ? (
               <div className="space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <FormField label="Legal Full Name" required><Input value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} /></FormField>
-                  <FormField label="Preferred Name"><Input value={form.preferredName} onChange={(e) => setForm({ ...form, preferredName: e.target.value })} /></FormField>
-                  <FormField label="Date of Birth"><Input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></FormField>
                   <FormField label="Personal Email"><Input type="email" value={form.personalEmail} onChange={(e) => setForm({ ...form, personalEmail: e.target.value })} /></FormField>
                   <FormField label="Mobile Number"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="+9198XXXXXXXX" /></FormField>
-                  <FormField label="Alternate Phone"><Input value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} /></FormField>
-                  <FormField label="City"><Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></FormField>
-                  <FormField label="State"><Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} /></FormField>
-                  <FormField label="PIN / Postal Code"><Input value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} /></FormField>
-                  <FormField label="Country"><Input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} /></FormField>
+                  <FormField label="Date of Birth"><Input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} /></FormField>
                   <FormField label="Emergency Contact Name"><Input value={form.emergencyContactName} onChange={(e) => setForm({ ...form, emergencyContactName: e.target.value })} /></FormField>
-                  <FormField label="Emergency Relationship"><Input value={form.emergencyContactRelation} onChange={(e) => setForm({ ...form, emergencyContactRelation: e.target.value })} /></FormField>
                   <FormField label="Emergency Contact Phone"><Input value={form.emergencyContactPhone} onChange={(e) => setForm({ ...form, emergencyContactPhone: e.target.value })} /></FormField>
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <FormField label="Current Address"><Textarea rows={2} value={form.currentAddress} onChange={(e) => setForm({ ...form, currentAddress: e.target.value })} /></FormField>
-                  <FormField label="Permanent Address"><Textarea rows={2} value={form.permanentAddress} onChange={(e) => setForm({ ...form, permanentAddress: e.target.value })} /></FormField>
+                <div className="pt-1">
+                  <Button type="button" size="sm" variant="outline" onClick={() => setShowOptionalPersonal((v) => !v)}>
+                    {showOptionalPersonal ? "Hide Optional Address & Alternate Details" : "Show Optional Address & Alternate Details"}
+                  </Button>
                 </div>
+                {showOptionalPersonal ? (
+                  <div className="space-y-4 rounded-lg border border-border bg-muted/30 p-4">
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <FormField label="Preferred Name"><Input value={form.preferredName} onChange={(e) => setForm({ ...form, preferredName: e.target.value })} /></FormField>
+                      <FormField label="Alternate Phone"><Input value={form.alternatePhone} onChange={(e) => setForm({ ...form, alternatePhone: e.target.value })} /></FormField>
+                      <FormField label="Emergency Relationship"><Input value={form.emergencyContactRelation} onChange={(e) => setForm({ ...form, emergencyContactRelation: e.target.value })} /></FormField>
+                      <FormField label="City"><Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></FormField>
+                      <FormField label="State"><Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} /></FormField>
+                      <FormField label="PIN / Postal Code"><Input value={form.postalCode} onChange={(e) => setForm({ ...form, postalCode: e.target.value })} /></FormField>
+                      <FormField label="Country"><Input value={form.country} onChange={(e) => setForm({ ...form, country: e.target.value })} /></FormField>
+                    </div>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FormField label="Current Address"><Textarea rows={2} value={form.currentAddress} onChange={(e) => setForm({ ...form, currentAddress: e.target.value })} /></FormField>
+                      <FormField label="Permanent Address"><Textarea rows={2} value={form.permanentAddress} onChange={(e) => setForm({ ...form, permanentAddress: e.target.value })} /></FormField>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
@@ -525,7 +535,7 @@ export function HrOnboardingView({
               )
             ) : null}
 
-            {/* Step 4: Identity Identifiers & Private R2 Documents */}
+            {/* Step 4: Documents & Banking */}
             {step === 4 ? (
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-3">
@@ -534,76 +544,61 @@ export function HrOnboardingView({
                   <FormField label="UAN / PF Number (if applicable)"><Input value={form.uanNumber} onChange={(e) => setForm({ ...form, uanNumber: e.target.value })} /></FormField>
                 </div>
                 {!currentOnboardingId ? (
-                  <p className="text-sm text-muted-foreground">Save the draft first to upload Identity Proof, PAN Card, Photograph, Address Proof, Resume, or Agreements into private Cloudflare R2.</p>
+                  <p className="text-sm text-muted-foreground">Save the draft first to upload Identity Proof, PAN Card, Photograph, Resume, or Bank Proof into private Cloudflare R2 and attach encrypted bank details.</p>
                 ) : (
-                  <EmployeeDocumentsVault
-                    employeeId={linkedEmployeeId}
-                    onboardingId={currentOnboardingId}
-                    docs={details.documents}
-                    categories={documentCategories}
-                    canUpload
-                    canVerify={canVerify}
-                    canDelete={canVerify}
-                    onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
-                  />
+                  <div className="space-y-6">
+                    <EmployeeDocumentsVault
+                      employeeId={linkedEmployeeId}
+                      onboardingId={currentOnboardingId}
+                      docs={details.documents}
+                      categories={documentCategories}
+                      canUpload
+                      canVerify={canVerify}
+                      canDelete={canVerify}
+                      onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
+                    />
+                    <div className="border-t border-border pt-5">
+                      <EmployeeBankAccountsPanel
+                        employeeId={linkedEmployeeId}
+                        onboardingId={currentOnboardingId}
+                        initialAccounts={details.bankAccounts}
+                        canManage
+                        canVerify={canVerify}
+                        canReadFull={canVerify}
+                        defaultHolderName={form.fullName}
+                        onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
+                      />
+                    </div>
+                  </div>
                 )}
               </div>
             ) : null}
 
-            {/* Step 5: Dedicated Encrypted Bank Account & Proof */}
+            {/* Step 5: Compensation, Letters & ID Card */}
             {step === 5 ? (
-              !currentOnboardingId ? (
-                <p className="text-sm text-muted-foreground">Save the draft first to attach encrypted bank account details and upload a cancelled cheque or bank proof.</p>
-              ) : (
-                <EmployeeBankAccountsPanel
-                  employeeId={linkedEmployeeId}
-                  onboardingId={currentOnboardingId}
-                  initialAccounts={details.bankAccounts}
-                  canManage
-                  canVerify={canVerify}
-                  canReadFull={canVerify}
-                  defaultHolderName={form.fullName}
-                  onChanged={() => void refreshSelectedDetails(currentOnboardingId)}
-                />
-              )
-            ) : null}
-
-            {/* Step 6: Salary & Compensation */}
-            {step === 6 ? (
               <div className="space-y-4 text-sm">
                 <p className="text-secondary-foreground">
-                  Assign an approved compensation structure and monthly CTC breakdown under Payroll before or right after activating the employee account.
+                  Configure compensation structure under Payroll and generate Offer / Appointment letters or CR80 Employee ID cards as needed.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <a
                     href="/hr/payroll"
                     className="inline-flex h-9 items-center rounded-md border border-border bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
                   >
-                    Open Salary & Compensation Assignment
+                    Salary & Compensation
+                  </a>
+                  <a href="/hr/letters" className="inline-flex h-9 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
+                    Offer & Appointment Letters
+                  </a>
+                  <a href="/hr/id-cards" className="inline-flex h-9 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
+                    Employee ID Card
                   </a>
                 </div>
               </div>
             ) : null}
 
-            {/* Step 7: Employment Letters & Employee ID Card */}
-            {step === 7 ? (
-              <div className="space-y-4 text-sm">
-                <p className="text-secondary-foreground">
-                  Generate official Offer / Appointment / Employment Agreement letters and CR80 Digital ID cards once the employee profile is active.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <a href="/hr/letters" className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
-                    Open HR Letters & Policies
-                  </a>
-                  <a href="/hr/id-cards" className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-muted">
-                    Open Employee ID Cards
-                  </a>
-                </div>
-              </div>
-            ) : null}
-
-            {/* Step 8: Role & Authentication Setup (Admin Only) */}
-            {step === 8 ? (
+            {/* Step 6: Role & Authentication (Admin Only) */}
+            {step === 6 ? (
               !selected ? (
                 <p className="text-sm text-muted-foreground">Save the onboarding draft first before activating account login.</p>
               ) : selected.status === "completed" ? (
@@ -646,8 +641,8 @@ export function HrOnboardingView({
               )
             ) : null}
 
-            {/* Step 9: Live Section Completion Review */}
-            {step === 9 ? (
+            {/* Step 7: Review & Complete */}
+            {step === 7 ? (
               <div className="space-y-4 text-sm">
                 <p className="text-secondary-foreground">Actual completion computed from saved Supabase records and R2 documents:</p>
                 {details.progress ? (
@@ -669,7 +664,7 @@ export function HrOnboardingView({
                   <p className="text-xs text-muted-foreground">Save the draft to compute live section completion.</p>
                 )}
                 {selected && selected.status !== "completed" ? (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveDraft(8, "ready_for_activation")}>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => void saveDraft(7, "ready_for_activation")}>
                     <Check className="h-4 w-4" /> Mark Ready for Admin Activation
                   </Button>
                 ) : null}
@@ -684,10 +679,10 @@ export function HrOnboardingView({
               <div className="flex gap-2">
                 {selected?.status !== "completed" ? (
                   <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void saveDraft(step)}>
-                    <Save className="h-4 w-4" /> Save Progress
+                    <Save className="h-4 w-4" /> Save Draft
                   </Button>
                 ) : null}
-                <Button type="button" size="sm" disabled={step >= 9} onClick={() => setStep((s) => Math.min(9, s + 1))}>
+                <Button type="button" size="sm" disabled={step >= 7} onClick={() => setStep((s) => Math.min(7, s + 1))}>
                   Next <ChevronRight className="h-4 w-4" />
                 </Button>
               </div>

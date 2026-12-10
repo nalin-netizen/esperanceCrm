@@ -1,18 +1,14 @@
 import { requirePermission } from "@ba/authorization";
-import {
-  createLocalDevAuthAccount,
-  createServiceRoleSupabaseClient,
-  deleteLocalDevAuthAccount,
-  isSupabaseConfigured
-} from "@ba/integrations";
+import { createServiceRoleSupabaseClient, isSupabaseConfigured } from "@ba/integrations";
 import type { AppRole } from "@ba/types";
-import { AppError, encryptSensitiveValue, generateTemporaryPassword, maskPanNumber, normalizeEmail, normalizePhone } from "@ba/utils";
+import { AppError, encryptSensitiveValue, maskPanNumber, normalizeEmail, normalizePhone } from "@ba/utils";
 import { AuditService } from "./audit.service";
 import { assertValidUuid, LIST_LIMIT, type ServiceContext, unwrapSupabaseError } from "./base";
 import { EmployeeBankingService } from "./employee-banking.service";
 import { FileService } from "./file.service";
 import { LeavePolicyService } from "./leave-policy.service";
 import { NotificationService } from "./notification.service";
+import { UserService } from "./user.service";
 
 export type OnboardingWorkflowStatus =
   | "draft"
@@ -161,7 +157,7 @@ function computeOnboardingCompletion(payload: Record<string, unknown>, step: num
     Boolean(payload.joiningDate),
     Boolean(payload.bankName || payload.ifscCode),
     Boolean(payload.emergencyContactName),
-    step >= 8
+    step >= 6
   ];
   const score = checks.filter(Boolean).length;
   return Math.min(100, Math.round((score / checks.length) * 100));
@@ -393,7 +389,7 @@ export class HrOnboardingService {
     if (fullName.length < 2) {
       throw new AppError("VALIDATION_ERROR", "Legal full name is required.", 400);
     }
-    const step = Math.min(9, Math.max(1, Number(input.currentStep ?? 1)));
+    const step = Math.min(7, Math.max(1, Number(input.currentStep ?? 1)));
     const payload = {
       ...(input.draftPayload ?? {}),
       fullName,
@@ -544,83 +540,28 @@ export class HrOnboardingService {
       throw new AppError("VALIDATION_ERROR", "A valid work email address is required for account activation.", 400);
     }
 
-    const dupRes = await ctx.db.from("profiles").select("id").eq("email", email).maybeSingle();
-    if (dupRes.data) {
-      throw new AppError("DUPLICATE_EMAIL", "An employee profile with this work email already exists.", 409);
-    }
-
-    const temporaryPassword = generateTemporaryPassword(14);
     const fullName = String(ob.full_name);
     const joiningDate = input.joiningDate || String(ob.joining_date || new Date().toISOString().slice(0, 10));
     const draft = (ob.draft_payload ?? {}) as Record<string, unknown>;
 
-    let userId = "";
-    const adminDb = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : null;
-
-    if (!adminDb) {
-      if (process.env.NODE_ENV === "production") {
-        throw new AppError("AUTH_PROVISIONING_UNAVAILABLE", "Supabase Auth Admin client unavailable.", 503);
-      }
-      const createdLocal = await createLocalDevAuthAccount({ email, password: temporaryPassword });
-      userId = createdLocal.userId;
-    } else {
-      const { data: authData, error: authError } = await adminDb.auth.admin.createUser({
-        email,
-        password: temporaryPassword,
-        email_confirm: true,
-        user_metadata: { full_name: fullName, role: input.role, must_change_password: true }
-      });
-      if (authError || !authData.user) {
-        throw new AppError("AUTH_CREATE_FAILED", authError?.message || "Failed to provision Supabase Auth login.", 500);
-      }
-      userId = authData.user.id;
-    }
-
-    let matchedDepartmentId: string | null = null;
-    if (typeof ob.department === "string" && ob.department.trim()) {
-      const deptRes = await ctx.db
-        .from("departments")
-        .select("id")
-        .ilike("name", ob.department.trim())
-        .maybeSingle<{ id: string }>();
-      matchedDepartmentId = deptRes.data?.id ?? null;
-    }
-
-    const dbClient = adminDb ?? ctx.db;
-    const { data: profile, error: profErr } = await dbClient
-      .from("profiles")
-      .insert({
-        id: userId,
-        full_name: fullName,
-        preferred_name: typeof draft.preferredName === "string" ? draft.preferredName.trim() || null : null,
-        email,
-        phone: (ob.phone as string | null) ?? null,
-        designation: (ob.designation as string | null) ?? null,
-        department: (ob.department as string | null) ?? null,
-        department_id: matchedDepartmentId,
-        role: input.role,
-        team_id: input.teamId ?? null,
-        reporting_manager_id: input.reportingManagerId ?? null,
-        employment_type: String(ob.employment_type || "permanent"),
-        work_location_base: (ob.work_location_base as string | null) ?? "Hyderabad HQ",
-        work_schedule_id: (ob.work_schedule_id as string | null) ?? null,
-        employment_status: "active",
-        account_status: "password_setup_required",
-        joining_date: joiningDate,
-        notice_period_days: Number(draft.noticePeriodDays ?? 30) || 30,
-        must_change_password: true,
-        invited_by: ctx.actor.userId,
-        activated_at: new Date().toISOString(),
-        created_by: ctx.actor.userId
-      })
-      .select("*")
-      .single();
-
-    if (profErr || !profile) {
-      if (adminDb) await adminDb.auth.admin.deleteUser(userId).catch(() => undefined);
-      else deleteLocalDevAuthAccount(userId);
-      throw new AppError("PROFILE_CREATE_FAILED", profErr?.message || "Failed to create employee profile.", 500);
-    }
+    const { profile, temporaryPassword, userId } = await UserService.provisionAuthAndProfile(ctx, {
+      fullName,
+      preferredName: typeof draft.preferredName === "string" ? draft.preferredName.trim() || null : null,
+      email,
+      phone: (ob.phone as string | null) ?? null,
+      designation: (ob.designation as string | null) ?? null,
+      department: (ob.department as string | null) ?? null,
+      role: input.role,
+      teamId: input.teamId ?? null,
+      reportingManagerId: input.reportingManagerId ?? null,
+      employmentType: String(ob.employment_type || "permanent"),
+      workLocationBase: (ob.work_location_base as string | null) ?? "Hyderabad HQ",
+      workScheduleId: (ob.work_schedule_id as string | null) ?? null,
+      noticePeriodDays: Number(draft.noticePeriodDays ?? 30) || 30,
+      joiningDate,
+      employmentStatus: "active"
+    });
+    const dbClient = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
 
     // Store private KYC/banking metadata cleanly (masked/last4 only; no raw Aadhaar)
     const rawAcc = typeof draft.bankAccountNumber === "string" ? draft.bankAccountNumber.replace(/\D/g, "") : "";
@@ -698,7 +639,7 @@ export class HrOnboardingService {
           employee_id: userId,
           work_email: email,
           status: "completed",
-          current_step: 9,
+          current_step: 7,
           completion_percent: 100,
           activated_by: ctx.actor.userId,
           activated_at: new Date().toISOString()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ROLE_DASHBOARD_PATHS, type ActorContext, type AppRole } from "@esperance/ba";
-import { getAuthorizedNavigation } from "@/lib/navigation";
+import { flattenAuthorizedNavigationLinks, getAuthorizedNavigation } from "@/lib/navigation";
 import { buildBreadcrumbs } from "@/lib/breadcrumbs";
 
 function actor(role: AppRole): ActorContext {
@@ -17,21 +17,28 @@ function actor(role: AppRole): ActorContext {
 }
 
 function flatHrefs(role: AppRole): string[] {
-  return getAuthorizedNavigation(actor(role)).flatMap((g) => g.items.map((i) => i.href));
+  return flattenAuthorizedNavigationLinks(getAuthorizedNavigation(actor(role))).map((i) => i.href);
 }
 
-describe("Role-Based Navigation Shell & Dedicated Dashboards (EOS V1.1)", () => {
-  it("hides sales/commercial routes from HR and shows HR routes + /hr/dashboard", () => {
+describe("Centralized Two-Level Navigation & Seven Role Workspaces", () => {
+  it("hides sales/commercial routes, settings, and audit logs from HR while exposing grouped HR modules", () => {
     const hrefs = flatHrefs("hr");
     expect(hrefs).toContain("/hr/dashboard");
     expect(hrefs).toContain("/hr");
+    expect(hrefs).toContain("/hr/onboarding");
+    expect(hrefs).toContain("/hr/payroll");
+    expect(hrefs).toContain("/hr/documents");
+    expect(hrefs).toContain("/hr/id-cards");
+    expect(hrefs).toContain("/hr/leave");
     expect(hrefs).toContain("/employees");
+    expect(hrefs).toContain("/organization/hierarchy");
     expect(hrefs).toContain("/teams");
     expect(hrefs).not.toContain("/leads");
     expect(hrefs).not.toContain("/deals");
     expect(hrefs).not.toContain("/proposals");
     expect(hrefs).not.toContain("/transfers");
     expect(hrefs).not.toContain("/settings");
+    expect(hrefs).not.toContain("/audit-logs");
   });
 
   it("hides deals, final onboarding, directory, and admin settings from SDR", () => {
@@ -44,13 +51,14 @@ describe("Role-Based Navigation Shell & Dedicated Dashboards (EOS V1.1)", () => 
     expect(hrefs).not.toContain("/proposals");
     expect(hrefs).not.toContain("/onboarding");
     expect(hrefs).not.toContain("/employees");
+    expect(hrefs).not.toContain("/organization/hierarchy");
     expect(hrefs).not.toContain("/teams");
     expect(hrefs).not.toContain("/hr");
     expect(hrefs).not.toContain("/audit-logs");
     expect(hrefs).not.toContain("/settings");
   });
 
-  it("exposes commercial pipeline and final onboarding to BDM and Sales while hiding org directory", () => {
+  it("exposes commercial pipeline and client onboarding to BDM and Sales while hiding org directory", () => {
     for (const r of ["bdm", "sales"] as const) {
       const hrefs = flatHrefs(r);
       expect(hrefs).toContain(ROLE_DASHBOARD_PATHS[r]);
@@ -58,19 +66,32 @@ describe("Role-Based Navigation Shell & Dedicated Dashboards (EOS V1.1)", () => 
       expect(hrefs).toContain("/proposals");
       expect(hrefs).toContain("/onboarding");
       expect(hrefs).not.toContain("/employees");
+      expect(hrefs).not.toContain("/organization/hierarchy");
       expect(hrefs).not.toContain("/teams");
       expect(hrefs).not.toContain("/hr");
       expect(hrefs).not.toContain("/settings");
     }
   });
 
-  it("gives every role personal workspace routes and their dedicated role dashboard", () => {
+  it("gives every role personal workspace routes, unique hrefs, and two-level clean hierarchy", () => {
     for (const r of ["admin", "ops_manager", "manager", "hr", "sdr", "bdm", "sales"] as const) {
       const groups = getAuthorizedNavigation(actor(r));
+      const seenHrefs = new Set<string>();
       for (const g of groups) {
+        expect(g.items.length).toBeGreaterThan(0);
         for (const item of g.items) {
-          expect(typeof item.href).toBe("string");
           expect("hrefForActor" in item).toBe(false);
+          if (item.href) {
+            expect(seenHrefs.has(item.href)).toBe(false);
+            seenHrefs.add(item.href);
+          }
+          if (item.children) {
+            expect(item.children.length).toBeGreaterThan(0);
+            for (const c of item.children) {
+              expect(seenHrefs.has(c.href)).toBe(false);
+              seenHrefs.add(c.href);
+            }
+          }
         }
       }
       const hrefs = flatHrefs(r);
@@ -81,14 +102,25 @@ describe("Role-Based Navigation Shell & Dedicated Dashboards (EOS V1.1)", () => 
     }
   });
 
-  it("exposes administration and audit routes according to role", () => {
+  it("renders human-readable breadcrumbs without raw UUIDs across nested organization & employee routes", () => {
+    const orgCrumbs = buildBreadcrumbs("/organization/hierarchy", null).map((c) => c.label);
+    expect(orgCrumbs).toEqual(["Organization", "Organization Hierarchy"]);
+
+    const uuidCrumbs = buildBreadcrumbs("/employees/11111111-2222-4333-8444-555555555555", "Aarav Sharma").map((c) => c.label);
+    expect(uuidCrumbs).toEqual(["Organization", "Employees", "Aarav Sharma"]);
+  });
+
+  it("exposes administration and audit routes strictly according to role", () => {
     expect(flatHrefs("admin")).toContain("/settings");
     expect(flatHrefs("admin")).toContain("/audit-logs");
+    expect(flatHrefs("admin")).toContain("/organization/hierarchy");
     expect(flatHrefs("admin")).toContain("/hr");
     expect(flatHrefs("ops_manager")).toContain("/operations/dashboard");
+    expect(flatHrefs("ops_manager")).toContain("/organization/hierarchy");
     expect(flatHrefs("ops_manager")).not.toContain("/settings");
     expect(flatHrefs("ops_manager")).not.toContain("/hr");
     expect(flatHrefs("manager")).toContain("/manager/dashboard");
+    expect(flatHrefs("manager")).toContain("/organization/hierarchy");
     expect(flatHrefs("manager")).not.toContain("/settings");
     expect(flatHrefs("manager")).not.toContain("/audit-logs");
     expect(flatHrefs("manager")).not.toContain("/hr");

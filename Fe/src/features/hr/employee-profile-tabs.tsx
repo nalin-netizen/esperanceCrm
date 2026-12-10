@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { BarChart3, ClipboardCheck, Clock } from "lucide-react";
+import { BarChart3, ClipboardCheck } from "lucide-react";
 import {
   formatDate,
   humanizeValue,
@@ -18,36 +18,43 @@ import { Card, CardContent, tabButtonClass } from "@/components/ui/primitives";
 
 const EMP_TABS = [
   "Overview",
-  "Personal Information",
-  "Lifecycle & Assets",
+  "Personal",
+  "Employment",
   "Documents",
-  "Bank Account",
-  "ID Card",
-  "Letters & Policies",
-  "Attendance",
-  "Leave",
-  "Payroll & Payslips",
-  "Performance",
-  "Daily Reports",
-  "Edit Employee"
+  "Compensation",
+  "Work & Performance",
+  "Access & Activity"
 ] as const;
 type EmpTab = (typeof EMP_TABS)[number];
 
-/** `?tab=` values, so a tab can be linked to directly. */
+type WorkSubSection = "Attendance" | "Leave" | "Performance" | "Daily Reports";
+
+/** Preserve deep-link ?tab= compatibility across canonical and legacy parameter names. */
 const TAB_PARAMS: Record<string, EmpTab> = {
   overview: "Overview",
-  personal: "Personal Information",
-  lifecycle: "Lifecycle & Assets",
+  personal: "Personal",
+  employment: "Employment",
+  lifecycle: "Employment",
   documents: "Documents",
-  bank: "Bank Account",
-  "id-card": "ID Card",
-  letters: "Letters & Policies",
+  "id-card": "Documents",
+  letters: "Documents",
+  compensation: "Compensation",
+  bank: "Compensation",
+  payroll: "Compensation",
+  work: "Work & Performance",
+  attendance: "Work & Performance",
+  leave: "Work & Performance",
+  performance: "Work & Performance",
+  "daily-reports": "Work & Performance",
+  access: "Access & Activity",
+  edit: "Access & Activity"
+};
+
+const WORK_PARAM_SECTION: Record<string, WorkSubSection> = {
   attendance: "Attendance",
   leave: "Leave",
-  payroll: "Payroll & Payslips",
   performance: "Performance",
-  "daily-reports": "Daily Reports",
-  edit: "Edit Employee"
+  "daily-reports": "Daily Reports"
 };
 
 export function EmployeeProfileTabs({
@@ -69,12 +76,13 @@ export function EmployeeProfileTabs({
   documentsSlot,
   bankSlot,
   privateInfoSlot,
-  lifecycleSlot,
+  educationExperienceSlot,
+  employmentChecklistSlot,
   idCardSlot,
   lettersSlot,
   leaveSlot,
   payrollSlot,
-  editSlot
+  accessSlot
 }: {
   employee: Record<string, unknown>;
   canReadPrivate: boolean;
@@ -94,36 +102,50 @@ export function EmployeeProfileTabs({
   documentsSlot?: React.ReactNode;
   bankSlot?: React.ReactNode;
   privateInfoSlot?: React.ReactNode;
-  lifecycleSlot?: React.ReactNode;
+  educationExperienceSlot?: React.ReactNode;
+  employmentChecklistSlot?: React.ReactNode;
   idCardSlot?: React.ReactNode;
   lettersSlot?: React.ReactNode;
   leaveSlot?: React.ReactNode;
   payrollSlot?: React.ReactNode;
-  editSlot?: React.ReactNode;
+  accessSlot?: React.ReactNode;
 }) {
   const searchParams = useSearchParams();
-  const requestedTab = TAB_PARAMS[searchParams.get("tab") ?? ""];
+  const rawTabParam = searchParams.get("tab") ?? "";
+  const requestedTab = TAB_PARAMS[rawTabParam];
+  const requestedWorkSub = WORK_PARAM_SECTION[rawTabParam];
+
   const [tab, setTab] = React.useState<EmpTab>(requestedTab ?? "Overview");
-  // Follow ?tab= links (e.g. the header's Edit Employee button) on the same page.
+  const [workSub, setWorkSub] = React.useState<WorkSubSection>(requestedWorkSub ?? "Attendance");
+
   React.useEffect(() => {
     if (requestedTab) setTab(requestedTab);
-  }, [requestedTab]);
+    if (requestedWorkSub) setWorkSub(requestedWorkSub);
+  }, [requestedTab, requestedWorkSub]);
 
+  const canSeeDocuments = Boolean(canReadDocs || canReadIdCard || canReadLetters || isSelf);
+  const canSeeCompensation = Boolean(canReadBank || canReadPayroll);
   const visibleTabs = EMP_TABS.filter((t) => {
-    if (t === "Attendance") return Boolean(canReadAttendance || isSelf);
-    if (t === "Personal Information") return canReadPrivate;
-    if (t === "Documents") return canReadDocs;
-    if (t === "Bank Account") return Boolean(canReadBank);
-    if (t === "ID Card") return Boolean(canReadIdCard || isSelf);
-    if (t === "Letters & Policies") return Boolean(canReadLetters || isSelf);
-    if (t === "Leave") return Boolean(canReadLeave || isSelf);
-    if (t === "Payroll & Payslips") return Boolean(canReadPayroll);
-    if (t === "Lifecycle & Assets") return canReadPrivate || isSelf;
-    if (t === "Edit Employee") return isAdmin;
+    if (t === "Personal") return canReadPrivate || isSelf;
+    if (t === "Employment") return canReadPrivate || isSelf || isAdmin;
+    if (t === "Documents") return canSeeDocuments;
+    if (t === "Compensation") return canSeeCompensation;
+    if (t === "Access & Activity") return isAdmin;
     return true;
   });
+
   const activeTab: EmpTab = visibleTabs.includes(tab) ? tab : "Overview";
   const firstName = String(employee.full_name || "").split(" ")[0] || "this employee";
+
+  const availableWorkSections: WorkSubSection[] = [
+    ...(canReadAttendance || isSelf ? (["Attendance"] as const) : []),
+    ...(canReadLeave || isSelf ? (["Leave"] as const) : []),
+    "Performance",
+    "Daily Reports"
+  ];
+  const activeWorkSub: WorkSubSection = availableWorkSections.includes(workSub)
+    ? workSub
+    : (availableWorkSections[0] ?? "Performance");
 
   return (
     <div className="space-y-4">
@@ -147,16 +169,17 @@ export function EmployeeProfileTabs({
           {activeTab === "Overview" ? (
             <div className="grid gap-6 lg:grid-cols-2">
               <section aria-labelledby="emp-contact">
-                <h2 id="emp-contact" className="mb-3 text-sm font-semibold text-foreground">Contact</h2>
+                <h2 id="emp-contact" className="mb-3 text-sm font-semibold text-foreground">Summary & Contact</h2>
                 <dl className="space-y-2.5">
                   <Detail label="Employee ID"><span className="font-mono font-semibold">{String(employee.employee_code)}</span></Detail>
                   <Detail label="Full Name">{String(employee.full_name)}</Detail>
                   <Detail label="Work Email">{String(employee.email)}</Detail>
                   <Detail label="Phone Number">{String(employee.phone || "Not added")}</Detail>
+                  <Detail label="Work Location">{String(employee.work_location_base || "Not assigned")}</Detail>
                 </dl>
               </section>
               <section aria-labelledby="emp-employment">
-                <h2 id="emp-employment" className="mb-3 text-sm font-semibold text-foreground">Employment</h2>
+                <h2 id="emp-employment" className="mb-3 text-sm font-semibold text-foreground">Reporting & Status</h2>
                 <dl className="space-y-2.5">
                   <Detail label="Role">{ROLE_LABELS[employee.role as AppRole] ?? humanizeValue(String(employee.role))}</Detail>
                   <Detail label="Department">{String(employee.department || "Not set")}</Detail>
@@ -171,76 +194,110 @@ export function EmployeeProfileTabs({
                       "None"
                     )}
                   </Detail>
-                  <Detail label="Joining Date">{formatDate(employee.joining_date as string | null)}</Detail>
                   <Detail label="Employment Status"><StatusBadge value={String(employee.employment_status)} domain="employee" /></Detail>
                   <Detail label="Account Access"><StatusBadge value={String(employee.account_status || "active")} domain="account_status" /></Detail>
-                  <Detail label="Employment Type">{humanizeValue(String(employee.employment_type || "permanent"))}</Detail>
-                  <Detail label="Notice Period">{String(employee.notice_period_days ?? 30)} days</Detail>
                   {liveStatus ? (
                     <>
                       <Detail label="Presence"><PresenceBadge value={liveStatus.presenceStatus} /></Detail>
-                      <Detail label="Work Location"><WorkLocationBadge value={liveStatus.workLocation} /></Detail>
+                      <Detail label="Live Location"><WorkLocationBadge value={liveStatus.workLocation} /></Detail>
                       <Detail label="Availability"><AvailabilityBadge value={liveStatus.availabilityStatus} /></Detail>
                     </>
                   ) : null}
-                  {employee.exit_date ? <Detail label="Exit Date">{formatDate(String(employee.exit_date))}</Detail> : null}
                 </dl>
               </section>
             </div>
           ) : null}
 
-          {activeTab === "Attendance" ? (
-            attendanceSlot ?? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-secondary-foreground">
-                  View detailed daily check-ins, work hours, breaks, and session logs.
-                </p>
-                <ButtonLink href={isSelf ? routes.myAttendance : routes.adminAttendance} variant="outline" size="sm">
-                  <Clock className="h-4 w-4" /> Open Attendance
-                </ButtonLink>
+          {activeTab === "Personal" ? (
+            <div className="space-y-8">
+              {privateInfoSlot}
+              {educationExperienceSlot ? (
+                <div className="border-t border-border pt-6">{educationExperienceSlot}</div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === "Employment" ? (
+            <div className="space-y-6">
+              <section aria-labelledby="emp-job-meta">
+                <h2 id="emp-job-meta" className="mb-3 text-sm font-semibold text-foreground">Employment Terms & Timeline</h2>
+                <dl className="grid gap-3 sm:grid-cols-2">
+                  <Detail label="Employee ID"><span className="font-mono font-semibold">{String(employee.employee_code)}</span></Detail>
+                  <Detail label="Joining Date">{formatDate(employee.joining_date as string | null)}</Detail>
+                  <Detail label="Employment Type">{humanizeValue(String(employee.employment_type || "permanent"))}</Detail>
+                  <Detail label="Work Location">{String(employee.work_location_base || "Not assigned")}</Detail>
+                  <Detail label="Notice Period">{String(employee.notice_period_days ?? 30)} days</Detail>
+                  <Detail label="Probation End">{formatDate(employee.probation_end_date as string | null)}</Detail>
+                  {employee.exit_date ? <Detail label="Exit Date">{formatDate(String(employee.exit_date))}</Detail> : null}
+                </dl>
+              </section>
+              {employmentChecklistSlot ? (
+                <div className="border-t border-border pt-5">{employmentChecklistSlot}</div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === "Documents" ? (
+            <div className="space-y-8">
+              {idCardSlot ? <div>{idCardSlot}</div> : null}
+              {documentsSlot ? (
+                <div className="border-t border-border pt-6">{documentsSlot}</div>
+              ) : null}
+              {lettersSlot ? (
+                <div className="border-t border-border pt-6">{lettersSlot}</div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === "Compensation" ? (
+            <div className="space-y-8">
+              {bankSlot}
+              {payrollSlot ? (
+                <div className="border-t border-border pt-6">{payrollSlot}</div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {activeTab === "Work & Performance" ? (
+            <div className="space-y-5">
+              <div className="flex flex-wrap gap-1 border-b border-border pb-2">
+                {availableWorkSections.map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setWorkSub(sec)}
+                    className={tabButtonClass(activeWorkSub === sec)}
+                  >
+                    {sec}
+                  </button>
+                ))}
               </div>
-            )
-          ) : null}
-
-          {activeTab === "Performance" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-secondary-foreground">
-                {isSelf ? "Your" : `${firstName}'s`} targets, achievements and work counts are on the Performance page.
-              </p>
-              <ButtonLink href={routes.performance} variant="outline" size="sm">
-                <BarChart3 className="h-4 w-4" /> Open Performance
-              </ButtonLink>
+              {activeWorkSub === "Attendance" ? attendanceSlot ?? null : null}
+              {activeWorkSub === "Leave" ? leaveSlot ?? null : null}
+              {activeWorkSub === "Performance" ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-secondary-foreground">
+                    {isSelf ? "Your" : `${firstName}'s`} targets, achievements and KPI metrics.
+                  </p>
+                  <ButtonLink href={isSelf ? routes.performance : `/performance/${String(employee.id)}`} variant="outline" size="sm">
+                    <BarChart3 className="h-4 w-4" /> Open Performance
+                  </ButtonLink>
+                </div>
+              ) : null}
+              {activeWorkSub === "Daily Reports" ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-secondary-foreground">
+                    {isSelf ? "Your daily reports are" : `Daily reports from ${firstName} are`} on the Daily Reports page.
+                  </p>
+                  <ButtonLink href={routes.dailyReports} variant="outline" size="sm">
+                    <ClipboardCheck className="h-4 w-4" /> Open Daily Reports
+                  </ButtonLink>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          {activeTab === "Daily Reports" ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-secondary-foreground">
-                {isSelf ? "Your daily reports are" : `Daily reports from ${firstName} are`} on the Daily Reports page.
-              </p>
-              <ButtonLink href={routes.dailyReports} variant="outline" size="sm">
-                <ClipboardCheck className="h-4 w-4" /> Open Daily Reports
-              </ButtonLink>
-            </div>
-          ) : null}
-
-          {activeTab === "Documents" ? documentsSlot ?? null : null}
-
-          {activeTab === "Bank Account" ? bankSlot ?? null : null}
-
-          {activeTab === "ID Card" ? idCardSlot ?? null : null}
-
-          {activeTab === "Letters & Policies" ? lettersSlot ?? null : null}
-
-          {activeTab === "Leave" ? leaveSlot ?? null : null}
-
-          {activeTab === "Payroll & Payslips" ? payrollSlot ?? null : null}
-
-          {activeTab === "Personal Information" ? privateInfoSlot ?? null : null}
-
-          {activeTab === "Lifecycle & Assets" ? lifecycleSlot ?? null : null}
-
-          {activeTab === "Edit Employee" && isAdmin ? editSlot ?? null : null}
+          {activeTab === "Access & Activity" && isAdmin ? accessSlot ?? null : null}
         </CardContent>
       </Card>
     </div>
@@ -249,9 +306,9 @@ export function EmployeeProfileTabs({
 
 function Detail({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-0.5 sm:grid-cols-[10rem_1fr] sm:items-baseline sm:gap-3">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words text-foreground">{children}</dd>
+    <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
+      <dt className="w-40 shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="text-foreground">{children}</dd>
     </div>
   );
 }

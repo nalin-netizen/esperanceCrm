@@ -1,18 +1,18 @@
 import type { Metadata } from "next";
+import { UserPlus } from "lucide-react";
 import {
   ALL_ROLES,
   canPerform,
   HrOnboardingService,
-  PresenceService,
   TeamService,
   UserService,
   type EmployeeAccountStatus,
-  type EmployeeStatusSnapshot,
   type EmploymentStatus
 } from "@esperance/ba";
 import { requireServiceContext } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { PageHeader } from "@/components/shared/kpi-card";
+import { ButtonLink } from "@/components/ui/button-link";
 import { AdminCreateEmployeePanel } from "@/features/hr/admin-create-employee-panel";
 import { EmployeesDirectoryView } from "@/features/hr/employees-directory-view";
 
@@ -52,9 +52,11 @@ export default async function EmployeesPage({
   const sortDir = firstParam(params.dir) === "desc" ? "desc" : "asc";
 
   const canCreateUsers = canPerform(ctx.actor, "user:create");
+  const canStartOnboarding = canPerform(ctx.actor, "onboarding:manage");
   const canManageLifecycle = canPerform(ctx.actor, "user:manage_roles");
+  const canEditHr = canPerform(ctx.actor, "employee:manage_hr");
 
-  const [employeesPage, teams, managers, departments, designations] = await Promise.all([
+  const [employeesPage, stats, teams, managers, departments, designations] = await Promise.all([
     UserService.listEmployeesPage(ctx, {
       search,
       role: roleFilter,
@@ -67,33 +69,40 @@ export default async function EmployeesPage({
       page: parsePageParam(params.page),
       pageSize
     }),
+    UserService.getEmployeeDirectoryStats(ctx).catch(() => ({
+      active: 0,
+      onboarding: 0,
+      pendingActivation: 0,
+      archived: 0
+    })),
     TeamService.listTeams(ctx).catch(() => []),
     UserService.listActiveManagers(ctx).catch(() => []),
     HrOnboardingService.listDepartments(ctx).catch(() => []),
     HrOnboardingService.listDesignations(ctx).catch(() => [])
   ]);
 
-  const statusMap: Record<string, EmployeeStatusSnapshot> = await PresenceService.getStatusMapForUsers(
-    ctx,
-    employeesPage.items.map((e) => e.id)
-  ).catch(() => ({}));
-
   const teamNameMap = new Map(teams.map((t) => [t.id, t.name]));
   const managerMap = new Map(managers.map((m) => [m.id, { id: m.id, full_name: m.full_name, employee_code: m.employee_code }]));
 
-  const employeesWithStatus = employeesPage.items.map((emp) => ({
+  const employeesWithRefs = employeesPage.items.map((emp) => ({
     ...emp,
     team_name: emp.team_id ? (teamNameMap.get(emp.team_id) ?? null) : null,
     reporting_manager_name: emp.reporting_manager_id ? (managerMap.get(emp.reporting_manager_id)?.full_name ?? null) : null,
-    reporting_manager_code: emp.reporting_manager_id ? (managerMap.get(emp.reporting_manager_id)?.employee_code ?? null) : null,
-    liveStatus: statusMap[emp.id] ?? null
+    reporting_manager_code: emp.reporting_manager_id ? (managerMap.get(emp.reporting_manager_id)?.employee_code ?? null) : null
   }));
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Employees"
-        description="Authoritative Supabase employee directory with role access, reporting hierarchy, presence, and lifecycle controls."
+        description="Single authoritative Supabase employee directory, lifecycle governance, and access control."
+        actions={
+          !canCreateUsers && canStartOnboarding ? (
+            <ButtonLink href="/hr/onboarding" size="sm">
+              <UserPlus className="h-4 w-4" /> Add Employee (Onboarding)
+            </ButtonLink>
+          ) : undefined
+        }
       />
 
       {canCreateUsers ? (
@@ -106,7 +115,8 @@ export default async function EmployeesPage({
       ) : null}
 
       <EmployeesDirectoryView
-        employees={employeesWithStatus}
+        employees={employeesWithRefs}
+        stats={stats}
         total={employeesPage.total}
         page={employeesPage.page}
         pageSize={employeesPage.pageSize}
@@ -121,6 +131,7 @@ export default async function EmployeesPage({
         departments={departments as Array<{ id: string; name: string }>}
         currentActorId={ctx.actor.userId}
         canManageLifecycle={canManageLifecycle}
+        canEditHr={canEditHr}
       />
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Archive, AlertTriangle, Check, Copy, Eye, KeyRound, LogOut, Mail, Pencil, Plus, RotateCcw, ShieldAlert, Trash2, X } from "lucide-react";
+import { Archive, Copy, Eye, KeyRound, LogOut, Mail, Pencil, Plus, RotateCcw, ShieldAlert, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   adminChangeEmailSchema,
@@ -15,6 +15,7 @@ import {
   type EmployeeAccountStatus,
   type EmploymentStatus
 } from "@esperance/ba/shared";
+import { DeleteEligibilityDialog } from "@/components/shared/delete-eligibility-dialog";
 import { StatusBadge } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
 import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
@@ -25,14 +26,10 @@ import {
   adminResetPasswordAction,
   adminRevokeSessionsAction,
   archiveEmployeeAction,
-  archiveEmployeeDocumentAction,
-  deleteEmployeeAction,
-  inspectEmployeeDeleteEligibilityAction,
   restoreEmployeeAction,
   setAccountStatusAction,
   setEmploymentStatusAction,
-  updateRoleAction,
-  verifyEmployeeDocumentAction
+  updateRoleAction
 } from "./actions";
 import { openPrivateHrFile, uploadPrivateHrFile } from "./hr-file-helpers";
 import {
@@ -44,128 +41,6 @@ import {
   updateEmployeeExperienceAction,
   upsertEmployeePersonalInfoAction
 } from "./hrms-actions";
-
-export function EmployeeDocumentsPanel({
-  employeeId,
-  docs,
-  canVerifyDocs
-}: {
-  employeeId: string;
-  docs: Array<Record<string, unknown>>;
-  canVerifyDocs: boolean;
-}) {
-  const [busy, setBusy] = React.useState(false);
-  const [reasonModal, setReasonModal] = React.useState<
-    | null
-    | { kind: "reject_doc"; documentId: string; title: string }
-    | { kind: "archive_doc"; documentId: string; title: string }
-  >(null);
-
-  const executeReasonAction = async (why: string) => {
-    if (!reasonModal) return;
-    setBusy(true);
-    try {
-      if (reasonModal.kind === "reject_doc") {
-        await callAction(verifyEmployeeDocumentAction(reasonModal.documentId, employeeId, { status: "rejected", reason: why }));
-        toast.success(`${reasonModal.title} marked rejected.`);
-      } else {
-        await callAction(archiveEmployeeDocumentAction(reasonModal.documentId, employeeId, why));
-        toast.success(`${reasonModal.title} archived.`);
-      }
-      setReasonModal(null);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Unable to update document.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (docs.length === 0) {
-    return <p className="text-muted-foreground">No documents uploaded yet.</p>;
-  }
-
-  return (
-    <>
-      <div className="divide-y divide-border">
-        {docs.map((d) => (
-          <div key={String(d.id)} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-            <div>
-              <p className="font-medium">{String(d.title)} ({humanizeValue(String(d.document_type))})</p>
-              <p className="text-xs text-muted-foreground">
-                {String(d.file_name)} · Uploaded {formatDate(String(d.created_at))}
-              </p>
-              {d.rejection_reason ? (
-                <p className="text-xs text-[var(--danger)]">Rejected: {String(d.rejection_reason)}</p>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusBadge value={String(d.verification_status)} domain="hr_document" />
-              {canVerifyDocs && d.verification_status !== "verified" ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await callAction(verifyEmployeeDocumentAction(String(d.id), employeeId, { status: "verified" }));
-                      toast.success(`${String(d.title)} verified.`);
-                    } catch (err) {
-                      toast.error(err instanceof Error ? err.message : "Unable to verify document");
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  <Check className="h-3.5 w-3.5 text-[var(--success)]" /> Verify
-                </Button>
-              ) : null}
-              {canVerifyDocs && d.verification_status !== "rejected" ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setReasonModal({ kind: "reject_doc", documentId: String(d.id), title: String(d.title) })}
-                >
-                  <X className="h-3.5 w-3.5 text-[var(--danger)]" /> Reject
-                </Button>
-              ) : null}
-              {canVerifyDocs ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => setReasonModal({ kind: "archive_doc", documentId: String(d.id), title: String(d.title) })}
-                  title="Archive Document"
-                >
-                  <Archive className="h-3.5 w-3.5" />
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <ReasonDialog
-        open={Boolean(reasonModal)}
-        title={
-          reasonModal?.kind === "reject_doc"
-            ? `Reject Document: ${reasonModal.title}`
-            : reasonModal?.kind === "archive_doc"
-              ? `Archive Document: ${reasonModal.title}`
-              : ""
-        }
-        description="Your reason is saved with this change in the audit log."
-        label="Reason"
-        confirmLabel={reasonModal?.kind === "reject_doc" ? "Reject Document" : "Archive Document"}
-        confirmVariant="danger"
-        busy={busy}
-        onClose={() => setReasonModal(null)}
-        onConfirm={executeReasonAction}
-      />
-    </>
-  );
-}
 
 export function EmployeePersonalInfoPanel({
   employee,
@@ -710,7 +585,8 @@ export function EmployeeEditPanel({
   designations,
   workLocations = [],
   workSchedules = [],
-  accountActivity
+  accountActivity,
+  section = "all"
 }: {
   employee: Record<string, unknown>;
   teams: Array<{ id: string; name: string }>;
@@ -720,6 +596,7 @@ export function EmployeeEditPanel({
   workLocations?: Array<{ id: string; name: string }>;
   workSchedules?: Array<{ id: string; name: string }>;
   accountActivity: Array<{ id: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
+  section?: "employment" | "access" | "all";
 }) {
   const [editForm, setEditForm] = React.useState({
     fullName: String(employee.full_name || ""),
@@ -755,14 +632,6 @@ export function EmployeeEditPanel({
     | { kind: "revoke_sessions" }
   >(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
-  const [deleteCheck, setDeleteCheck] = React.useState<{
-    loading: boolean;
-    eligible: boolean;
-    reason: string | null;
-    dependencies: Array<{ key: string; label: string; count: number }>;
-  } | null>(null);
-  const [deleteConfirmCode, setDeleteConfirmCode] = React.useState("");
-  const [deleteReason, setDeleteReason] = React.useState("");
 
   const handleEditDetails = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -871,43 +740,7 @@ export function EmployeeEditPanel({
     }
   };
 
-  const openDeleteDrawer = async () => {
-    setDeleteOpen(true);
-    setDeleteConfirmCode("");
-    setDeleteReason("");
-    setDeleteCheck({ loading: true, eligible: false, reason: null, dependencies: [] });
-    try {
-      const res = await callAction(inspectEmployeeDeleteEligibilityAction(String(employee.id)));
-      setDeleteCheck({ loading: false, ...res });
-    } catch (err) {
-      setDeleteCheck({
-        loading: false,
-        eligible: false,
-        reason: err instanceof Error ? err.message : "Unable to inspect dependencies.",
-        dependencies: []
-      });
-    }
-  };
-
-  const handleDeleteSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!deleteCheck?.eligible || busy) return;
-    setBusy(true);
-    try {
-      await callAction(
-        deleteEmployeeAction(String(employee.id), {
-          confirmEmployeeCode: deleteConfirmCode,
-          reason: deleteReason
-        })
-      );
-      toast.success("Employee permanently deleted.");
-      window.location.assign("/employees");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Unable to permanently delete employee.");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const openDeleteDrawer = () => setDeleteOpen(true);
 
   return (
     <div className="space-y-6">
@@ -937,6 +770,7 @@ export function EmployeeEditPanel({
         </div>
       ) : null}
 
+      {section !== "access" ? (
       <Card>
         <CardHeader><CardTitle>Edit Employee Details</CardTitle></CardHeader>
         <CardContent>
@@ -1006,7 +840,10 @@ export function EmployeeEditPanel({
           </form>
         </CardContent>
       </Card>
+      ) : null}
 
+      {section !== "employment" ? (
+      <>
       <Card>
         <CardHeader><CardTitle>Role, Team & Reporting Manager</CardTitle></CardHeader>
         <CardContent>
@@ -1102,8 +939,8 @@ export function EmployeeEditPanel({
                   <Archive className="h-3.5 w-3.5" /> Archive Employee
                 </Button>
               )}
-              <Button size="sm" variant="danger" disabled={busy} onClick={() => void openDeleteDrawer()}>
-                <Trash2 className="h-3.5 w-3.5" /> Delete Eligibility
+              <Button size="sm" variant="danger" disabled={busy} onClick={openDeleteDrawer}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete Employee
               </Button>
             </div>
           </div>
@@ -1135,6 +972,8 @@ export function EmployeeEditPanel({
           )}
         </CardContent>
       </Card>
+      </>
+      ) : null}
 
       <ReasonDialog
         open={Boolean(reasonModal)}
@@ -1184,68 +1023,20 @@ export function EmployeeEditPanel({
         onConfirm={executeReasonAction}
       />
 
-      <Drawer
+      <DeleteEligibilityDialog
+        employee={{
+          id: String(employee.id),
+          employee_code: String(employee.employee_code),
+          full_name: String(employee.full_name),
+          employment_status: String(employee.employment_status ?? ""),
+          account_status: String(employee.account_status ?? ""),
+          archived_at: (employee.archived_at as string | null) ?? null
+        }}
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
-        title={`Permanent Delete Check: ${String(employee.full_name)}`}
-        description="Permanent deletion is permitted only when an employee has zero historical business, payroll, attendance, document, or audit dependencies."
-      >
-        {deleteCheck?.loading ? (
-          <p className="text-sm text-muted-foreground">Inspecting database dependencies...</p>
-        ) : deleteCheck && !deleteCheck.eligible ? (
-          <div className="space-y-4 text-sm">
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-2">
-              <div className="flex items-center gap-2 font-semibold text-foreground">
-                <AlertTriangle className="h-4 w-4 text-amber-500" />
-                <span>Permanent Deletion Blocked</span>
-              </div>
-              <p className="text-xs text-secondary-foreground">{deleteCheck.reason}</p>
-            </div>
-            {deleteCheck.dependencies.length > 0 ? (
-              <ul className="divide-y divide-border rounded-md border border-border text-xs">
-                {deleteCheck.dependencies.map((d) => (
-                  <li key={d.key} className="flex items-center justify-between px-3 py-2">
-                    <span>{d.label}</span>
-                    <span className="font-mono font-semibold">{d.count}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeleteOpen(false)}>Close</Button>
-              {!employee.archived_at ? (
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    setDeleteOpen(false);
-                    setReasonModal({ kind: "archive" });
-                  }}
-                >
-                  <Archive className="h-3.5 w-3.5" /> Archive Instead
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleDeleteSubmit} className="space-y-4 text-sm">
-            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-foreground">
-              This unused employee record has zero historical dependencies and can be permanently deleted.
-            </div>
-            <FormField label={`Type "${String(employee.employee_code)}" to confirm`} required>
-              <Input required placeholder={String(employee.employee_code)} value={deleteConfirmCode} onChange={(e) => setDeleteConfirmCode(e.target.value)} />
-            </FormField>
-            <FormField label="Audit Reason" required>
-              <Input required placeholder="Why are you permanently deleting this record?" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} />
-            </FormField>
-            <div className="flex justify-end gap-2 border-t border-border pt-4">
-              <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
-              <Button type="submit" variant="danger" disabled={busy}>
-                <Trash2 className="h-3.5 w-3.5" /> {busy ? "Deleting..." : "Permanently Delete"}
-              </Button>
-            </div>
-          </form>
-        )}
-      </Drawer>
+        onDeleted={() => window.location.assign("/employees")}
+        onRequestArchive={() => setReasonModal({ kind: "archive" })}
+      />
     </div>
   );
 }

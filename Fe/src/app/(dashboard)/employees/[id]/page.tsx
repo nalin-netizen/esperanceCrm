@@ -1,7 +1,7 @@
 import { cache, Suspense } from "react";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { ArrowLeft, Gauge, Pencil } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import {
   AttendanceService,
   canPerform,
@@ -48,6 +48,7 @@ import {
 import { EmployeeDocumentsVault } from "@/features/hr/employee-documents-vault";
 import { EmployeeBankAccountsPanel } from "@/features/hr/employee-bank-accounts-panel";
 import { EmployeePhotoUploader } from "@/features/hr/employee-photo-uploader";
+import { EmployeeHeaderActions } from "@/features/hr/employee-header-actions";
 import { EmployeePermissionOverridesPanel } from "@/features/hr/employee-permission-overrides-panel";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
 
@@ -140,11 +141,11 @@ async function EmployeePrivateSection({
   employee: Record<string, unknown>;
   canEdit: boolean;
 }) {
-  const privateInfo = await HRService.getEmployeePrivate(ctx, String(employee.id));
+  const privateInfo = await HRService.getEmployeePrivate(ctx, String(employee.id)).catch(() => null);
   return <EmployeePersonalInfoPanel employee={employee} privateInfo={privateInfo} canEdit={canEdit} />;
 }
 
-async function EmployeeLifecycleSection({
+async function EmployeeEduExpSection({
   ctx,
   employeeId,
   canManage
@@ -153,19 +154,43 @@ async function EmployeeLifecycleSection({
   employeeId: string;
   canManage: boolean;
 }) {
+  const lifecycle = await HrOnboardingService.listEmployeeLifecycleDetails(ctx, employeeId).catch(() => ({
+    education: [],
+    experience: [],
+    certifications: [],
+    checklist: [],
+    onboarding: null
+  }));
+  return (
+    <EmployeeEducationExperiencePanel
+      employeeId={employeeId}
+      initialEducation={lifecycle.education as Array<Record<string, unknown>>}
+      initialExperience={lifecycle.experience as Array<Record<string, unknown>>}
+      canManage={canManage}
+    />
+  );
+}
+
+async function EmployeeEmploymentChecklistSection({
+  ctx,
+  employeeId
+}: {
+  ctx: ServiceContext;
+  employeeId: string;
+}) {
   const [lifecycle, assets] = await Promise.all([
-    HrOnboardingService.listEmployeeLifecycleDetails(ctx, employeeId),
+    HrOnboardingService.listEmployeeLifecycleDetails(ctx, employeeId).catch(() => ({
+      education: [],
+      experience: [],
+      certifications: [],
+      checklist: [],
+      onboarding: null
+    })),
     HrLifecycleService.listMyAssets(ctx, employeeId).catch(() => [])
   ]);
   return (
-    <div className="space-y-6">
-      <EmployeeEducationExperiencePanel
-        employeeId={employeeId}
-        initialEducation={lifecycle.education as Array<Record<string, unknown>>}
-        initialExperience={lifecycle.experience as Array<Record<string, unknown>>}
-        canManage={canManage}
-      />
-      <div className="rounded-lg border border-border p-4 text-xs">
+    <div className="space-y-3 text-xs">
+      <div className="rounded-lg border border-border p-4">
         <p className="mb-1 font-semibold text-foreground">Onboarding Checklist & Assigned Assets</p>
         <p className="text-muted-foreground">
           Checklist completed: {lifecycle.checklist.filter((c: Record<string, unknown>) => Boolean(c.is_completed)).length}/{lifecycle.checklist.length} · Assigned Assets: {assets.length}
@@ -411,7 +436,15 @@ async function EmployeePayrollSection({
   );
 }
 
-async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; employee: Record<string, unknown> }) {
+async function EmployeeEditSection({
+  ctx,
+  employee,
+  mode
+}: {
+  ctx: ServiceContext;
+  employee: Record<string, unknown>;
+  mode: "employment" | "access";
+}) {
   const employeeId = String(employee.id);
   const [teams, managers, departments, designations, workLocations, workSchedules, accountActivity, permissionSummary] = await Promise.all([
     TeamService.listTeams(ctx),
@@ -420,8 +453,8 @@ async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; emp
     HrOnboardingService.listDesignations(ctx).catch(() => []),
     HrOnboardingService.listWorkLocations(ctx).catch(() => []),
     HrOnboardingService.listWorkSchedules(ctx).catch(() => []),
-    UserService.getEmployeeAccountActivity(ctx, employeeId),
-    PermissionService.listEmployeeOverrides(ctx, employeeId)
+    mode === "access" ? UserService.getEmployeeAccountActivity(ctx, employeeId) : Promise.resolve([]),
+    mode === "access" ? PermissionService.listEmployeeOverrides(ctx, employeeId) : Promise.resolve(null)
   ]);
   return (
     <div className="space-y-6">
@@ -434,15 +467,18 @@ async function EmployeeEditSection({ ctx, employee }: { ctx: ServiceContext; emp
         workLocations={workLocations as Array<{ id: string; name: string }>}
         workSchedules={workSchedules as Array<{ id: string; name: string }>}
         accountActivity={accountActivity}
+        section={mode}
       />
-      <EmployeePermissionOverridesPanel
-        employeeId={employeeId}
-        employeeName={String(employee.full_name)}
-        role={employee.role as AppRole}
-        roleScopes={permissionSummary.roleScopes}
-        initialOverrides={permissionSummary.overrides}
-        permissionRevision={permissionSummary.profile.permissionRevision}
-      />
+      {mode === "access" && permissionSummary ? (
+        <EmployeePermissionOverridesPanel
+          employeeId={employeeId}
+          employeeName={String(employee.full_name)}
+          role={employee.role as AppRole}
+          roleScopes={permissionSummary.roleScopes}
+          initialOverrides={permissionSummary.overrides}
+          permissionRevision={permissionSummary.profile.permissionRevision}
+        />
+      ) : null}
     </div>
   );
 }
@@ -543,23 +579,22 @@ export default async function EmployeeProfilePage({ params }: Params) {
             ) : null}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2 self-start sm:self-center">
-          {(isSelf || isAdmin || ctx.actor.role === "hr") ? (
-            <ButtonLink href={isSelf ? "/my-id-card" : "/hr/id-cards"} variant="outline" size="sm">
-              ID Card
-            </ButtonLink>
-          ) : null}
-          {canViewPerformance ? (
-            <ButtonLink href={isSelf ? "/my-performance" : `/performance/${employeeId}`} variant="outline" size="sm">
-              <Gauge className="h-4 w-4" /> Performance
-            </ButtonLink>
-          ) : null}
-          {isAdmin ? (
-            <ButtonLink href={`${canonical}?tab=edit`} variant="outline" size="sm">
-              <Pencil className="h-4 w-4" /> Edit Employee
-            </ButtonLink>
-          ) : null}
-        </div>
+        <EmployeeHeaderActions
+          employee={{
+            id: employeeId,
+            employee_code: String(employee.employee_code),
+            full_name: fullName,
+            employment_status: String(employee.employment_status ?? ""),
+            account_status: String(employee.account_status ?? ""),
+            archived_at: (employee.archived_at as string | null) ?? null
+          }}
+          canonicalHref={canonical}
+          canEdit={isAdmin || isHr}
+          canManageGovernance={isAdmin}
+          isSelf={isSelf}
+          canViewIdCard={isSelf || isAdmin || isHr}
+          canViewPerformance={canViewPerformance}
+        />
       </header>
 
       <EmployeeProfileTabs
@@ -646,23 +681,37 @@ export default async function EmployeeProfilePage({ params }: Params) {
           ) : null
         }
         privateInfoSlot={
-          canReadPrivate ? (
+          canReadPrivate || isSelf ? (
             <Suspense fallback={<FormSkeleton fields={4} />}>
               <EmployeePrivateSection ctx={ctx} employee={employee} canEdit={isAdmin || isHr} />
             </Suspense>
           ) : null
         }
-        lifecycleSlot={
+        educationExperienceSlot={
           canReadPrivate || isSelf ? (
             <Suspense fallback={<ListCardSkeleton rows={3} />}>
-              <EmployeeLifecycleSection ctx={ctx} employeeId={employeeId} canManage={isAdmin || isHr || isSelf} />
+              <EmployeeEduExpSection ctx={ctx} employeeId={employeeId} canManage={isAdmin || isHr || isSelf} />
             </Suspense>
           ) : null
         }
-        editSlot={
+        employmentChecklistSlot={
+          <div className="space-y-6">
+            {canReadPrivate || isSelf ? (
+              <Suspense fallback={<ListCardSkeleton rows={2} />}>
+                <EmployeeEmploymentChecklistSection ctx={ctx} employeeId={employeeId} />
+              </Suspense>
+            ) : null}
+            {isAdmin ? (
+              <Suspense fallback={<FormSkeleton fields={6} />}>
+                <EmployeeEditSection ctx={ctx} employee={employee} mode="employment" />
+              </Suspense>
+            ) : null}
+          </div>
+        }
+        accessSlot={
           isAdmin ? (
             <Suspense fallback={<FormSkeleton fields={6} />}>
-              <EmployeeEditSection ctx={ctx} employee={employee} />
+              <EmployeeEditSection ctx={ctx} employee={employee} mode="access" />
             </Suspense>
           ) : null
         }

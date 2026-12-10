@@ -90,8 +90,8 @@ export function AdminCreateEmployeeDrawer({
     try {
       const res = await callAction(adminCreateEmployeeAction(parsed.data));
       onCreated({
-        email: res.profile.email,
-        fullName: res.profile.full_name,
+        email: String(res.profile.email ?? ""),
+        fullName: String(res.profile.full_name ?? ""),
         temporaryPassword: res.temporaryPassword
       });
       onClose();

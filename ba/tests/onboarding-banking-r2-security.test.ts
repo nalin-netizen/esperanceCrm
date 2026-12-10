@@ -225,4 +225,74 @@ describe("Complete Onboarding, Encrypted Banking, Documents & Avatar Security", 
     expect(del.deletedId).toBe(onboardingId);
     await expect(UserService.listEmployees(hrCtx)).resolves.toBeTruthy();
   });
+
+  it("enforces hierarchy validation, directory stats, and full employee deletion flow", async () => {
+    const adminCtx = makeCtx("admin");
+    const hrCtx = makeCtx("hr", "22222222-2222-4222-8222-222222222204");
+
+    const createdA = await UserService.createEmployee(adminCtx, {
+      fullName: "Neha Manager",
+      email: "neha.manager@esperance.test",
+      role: "manager",
+      joiningDate: "2026-10-01",
+      employmentStatus: "inactive"
+    });
+
+    const createdB = await UserService.createEmployee(adminCtx, {
+      fullName: "Arjun Rep",
+      email: "arjun.rep@esperance.test",
+      role: "sdr",
+      joiningDate: "2026-10-02",
+      employmentStatus: "active"
+    });
+
+    const empAId = String(createdA.profile.id);
+    const empBId = String(createdB.profile.id);
+    const empBCode = String(createdB.profile.employee_code);
+
+    // Inactive manager cannot receive direct reports
+    await expect(
+      UserService.updateRoleAndTeam(adminCtx, empBId, {
+        reportingManagerId: empAId,
+        reason: "Assign inactive manager"
+      })
+    ).rejects.toMatchObject({ code: "INVALID_MANAGER" });
+
+    // Hierarchy endpoint never leaks private/bank fields
+    const hierarchy = await UserService.getOrganizationHierarchy(hrCtx);
+    expect(hierarchy.members.some((m) => m.id === empBId)).toBe(true);
+    const sample = hierarchy.members.find((m) => m.id === empBId) as Record<string, unknown>;
+    expect(sample.account_number_encrypted).toBeUndefined();
+    expect(sample.pan_encrypted).toBeUndefined();
+
+    // Non-admin HR cannot permanently delete an employee
+    await expect(UserService.inspectEmployeeDeletionEligibility(hrCtx, empBId)).rejects.toMatchObject({
+      code: "FORBIDDEN"
+    });
+
+    const elig = await UserService.inspectEmployeeDeletionEligibility(adminCtx, empBId);
+    expect(elig.eligible).toBe(true);
+
+    // Mismatched employee ID confirmation fails
+    await expect(
+      UserService.deleteEmployee(adminCtx, empBId, {
+        confirmEmployeeCode: "WRONG-CODE",
+        reason: "Test deletion"
+      })
+    ).rejects.toMatchObject({ code: "CONFIRMATION_MISMATCH" });
+
+    // Valid delete removes employee cleanly
+    const delRes = await UserService.deleteEmployee(adminCtx, empBId, {
+      confirmEmployeeCode: empBCode,
+      reason: "Cleanup synthetic test employee"
+    });
+    expect(delRes.deletedId).toBe(empBId);
+
+    const remaining = await UserService.listEmployees(adminCtx);
+    expect(remaining.some((e) => e.id === empBId)).toBe(false);
+
+    const stats = await UserService.getEmployeeDirectoryStats(adminCtx);
+    expect(typeof stats.active).toBe("number");
+    expect(typeof stats.archived).toBe("number");
+  });
 });
