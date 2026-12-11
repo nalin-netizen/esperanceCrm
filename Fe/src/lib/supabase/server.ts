@@ -107,12 +107,12 @@ async function resolveServiceContext(): Promise<ServiceContext | null> {
   return { actor, db };
 }
 
-export async function requireServiceContext(options?: {
-  requiredAction?: PermissionAction;
-  requiredAnyAction?: PermissionAction[];
-  /** Feature Control key that must be available (e.g. "work"); refused with FEATURE_DISABLED. */
-  feature?: string;
-}): Promise<ServiceContext> {
+/**
+ * The signed-in context, or a redirect: no session -> /login, a session Supabase
+ * no longer accepts (revoked, email changed, user removed) -> /session-expired,
+ * a deactivated account -> /account-disabled. Auth outages stay a retryable error.
+ */
+export async function getServiceContextOrRedirect(): Promise<ServiceContext> {
   let ctx: ServiceContext | null = null;
   try {
     ctx = await getOptionalServiceContext();
@@ -130,6 +130,16 @@ export async function requireServiceContext(options?: {
   if (!ctx) {
     redirect("/login");
   }
+  return ctx;
+}
+
+export async function requireServiceContext(options?: {
+  requiredAction?: PermissionAction;
+  requiredAnyAction?: PermissionAction[];
+  /** Feature Control key that must be available (e.g. "work"); refused with FEATURE_DISABLED. */
+  feature?: string;
+}): Promise<ServiceContext> {
+  const ctx = await getServiceContextOrRedirect();
   // A temporary password must be replaced before any page or server action
   // runs (the change-password page posts to its own API route instead).
   if (ctx.actor.mustChangePassword) {

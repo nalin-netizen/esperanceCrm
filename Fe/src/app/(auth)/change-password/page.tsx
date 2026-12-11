@@ -82,7 +82,7 @@ export default function ChangePasswordPage() {
           htmlFor="new-password"
           required
           error={fieldErrors.newPassword}
-          hint="Minimum 12 characters with uppercase, lowercase, and a number"
+          hint="At least 6 characters with uppercase, lowercase, and a number. A longer passphrase is safer."
         >
           <div className="relative">
             <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -91,7 +91,7 @@ export default function ChangePasswordPage() {
               type={showPw ? "text" : "password"}
               autoComplete="new-password"
               required
-              minLength={12}
+              minLength={6}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Enter new password"
@@ -119,7 +119,7 @@ export default function ChangePasswordPage() {
             type={showPw ? "text" : "password"}
             autoComplete="new-password"
             required
-            minLength={12}
+            minLength={6}
             value={confirmPassword}
             onChange={(e) => setConfirmPassword(e.target.value)}
             placeholder="Re-enter new password"

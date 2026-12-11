@@ -156,9 +156,12 @@ export const nameField = (label: string, maxLen = 160) =>
     .min(2, `${label} must be at least 2 characters.`)
     .max(maxLen, `${label} must be ${maxLen} characters or fewer.`);
 
+/** Minimum length agreed for EOS accounts (was 12 until 2026-12-11). Longer passphrases are recommended. */
+export const PASSWORD_MIN_LENGTH = 6;
+
 export const strongPasswordField = z
   .string()
-  .min(12, "Password must be at least 12 characters.")
+  .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`)
   .max(128, "Password must be 128 characters or fewer.")
   .regex(/[A-Z]/, "Include at least one uppercase letter.")
   .regex(/[a-z]/, "Include at least one lowercase letter.")
