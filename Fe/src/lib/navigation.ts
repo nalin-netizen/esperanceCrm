@@ -57,6 +57,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
       { id: "workspace.planner", label: "Planner", href: "/planner", icon: "CalendarDays", order: 4 },
       { id: "workspace.board", label: "My Work", href: "/board", icon: "KanbanSquare", order: 5 },
       { id: "workspace.reviews", label: "Reviews", href: "/reviews", icon: "ClipboardCheck", order: 5.5 },
+      { id: "workspace.reminders", label: "Reminders", href: "/reminders", icon: "AlarmClock", order: 5.6 },
       {
         id: "workspace.my-attendance",
         label: "My Attendance",
@@ -128,11 +129,9 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         children: [
           { id: "biz.crm.leads", label: "Leads", href: "/leads", icon: "Target", order: 1, requiredAction: "lead:read" },
           { id: "biz.crm.clients", label: "Clients", href: "/clients", icon: "Building2", order: 2, requiredAction: "client:read" },
-          { id: "biz.crm.register", label: "Register Prospect", href: "/clients/register", icon: "UserPlus", order: 3, requiredAction: "client:register_prospect" },
-          { id: "biz.crm.transfers", label: "Client Transfers", href: "/transfers", icon: "ArrowLeftRight", order: 4, requiredAction: "transfer:initiate" },
-          { id: "biz.crm.activities", label: "Activities", href: "/activities", icon: "PhoneCall", order: 5, requiredAction: "activity:read" },
-          { id: "biz.crm.meetings", label: "Meetings", href: "/meetings", icon: "Calendar", order: 6, requiredAction: "meeting:manage" },
-          { id: "biz.crm.imports", label: "Excel Imports", href: "/uploads", icon: "FileSpreadsheet", order: 7, requiredAction: "lead:import" }
+          { id: "biz.crm.transfers", label: "Client Transfers", href: "/transfers", icon: "ArrowLeftRight", order: 3, requiredAction: "transfer:initiate" },
+          { id: "biz.crm.activities", label: "Activities", href: "/activities", icon: "PhoneCall", order: 4, requiredAction: "activity:read" },
+          { id: "biz.crm.imports", label: "Excel Imports", href: "/uploads", icon: "FileSpreadsheet", order: 5, requiredAction: "lead:import" }
         ]
       },
       {
@@ -151,6 +150,7 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         icon: "CheckCircle2",
         order: 3,
         children: [
+          { id: "biz.ops.projects", label: "Projects", href: "/projects", icon: "FolderKanban", order: 0, requiredAction: "project:read" },
           { id: "biz.ops.onboarding", label: "Client Onboarding", href: "/onboarding", icon: "CheckCircle2", order: 1, requiredAction: "onboarding:finalize" }
         ]
       }
@@ -279,9 +279,11 @@ export const NAVIGATION_GROUPS: NavGroup[] = [
         order: 2,
         requiredAction: "settings:manage"
       },
+      { id: "admin.services", label: "Service Management", href: "/admin/services", icon: "Briefcase", order: 2.5, requiredAction: "service:manage" },
       { id: "admin.roles", label: "Roles & Permissions", href: "/admin/roles", icon: "ShieldCheck", order: 3, requiredAction: "user:manage_roles" },
       { id: "admin.employee-access", label: "Employee Access", href: "/admin/employee-access", icon: "UserCheck", order: 4, requiredAction: "user:manage_roles" },
-      { id: "admin.managers", label: "Managers", href: "/admin/managers", icon: "Users", order: 5, requiredAction: "user:manage_roles" }
+      { id: "admin.managers", label: "Managers", href: "/admin/managers", icon: "Users", order: 5, requiredAction: "user:manage_roles" },
+      { id: "admin.feature-control", label: "Feature Control", href: "/admin/feature-control", icon: "SlidersHorizontal", order: 6, requiredAction: "settings:manage" }
     ]
   }
 ];

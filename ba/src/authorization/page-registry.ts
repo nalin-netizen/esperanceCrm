@@ -11,6 +11,7 @@
  */
 import type { AccessScope, ActorContext, AppRole } from "../types";
 import { getPermissionScope, type PermissionAction } from "./matrix";
+import { featuresForPage } from "./feature-registry";
 
 export interface PageRequirement {
   action: PermissionAction;
@@ -39,6 +40,7 @@ export const PAGE_REGISTRY: PageDefinition[] = [
   { path: "/board", label: "My Work", module: "workspace", anyOf: [] },
   { path: "/reviews", label: "Reviews", module: "workspace", anyOf: [] },
   { path: "/notifications", label: "Notifications", module: "workspace", anyOf: [] },
+  { path: "/reminders", label: "Reminders", module: "workspace", anyOf: [] },
   { path: "/my-attendance", label: "My Attendance", module: "workspace", anyOf: [r("attendance:self")] },
   { path: "/my-hr", label: "My HR", module: "workspace", anyOf: [r("payslip:read")] },
   { path: "/my-id-card", label: "My ID Card", module: "workspace", anyOf: [r("id_card:generate")] },
@@ -64,6 +66,8 @@ export const PAGE_REGISTRY: PageDefinition[] = [
   { path: "/teams", label: "Teams", module: "people", anyOf: [r("employee:read_directory", ["limited", "team", "all"])] },
 
   // CRM
+  { path: "/projects/[id]", label: "Project", module: "sales", anyOf: [r("project:read")] },
+  { path: "/projects", label: "Projects", module: "sales", anyOf: [r("project:read")] },
   { path: "/leads/[id]", label: "Lead", module: "crm", anyOf: [r("lead:read")] },
   { path: "/leads", label: "Leads", module: "crm", anyOf: [r("lead:read")] },
   { path: "/clients/register", label: "Register Prospect", module: "crm", anyOf: [r("client:register_prospect")] },
@@ -75,6 +79,7 @@ export const PAGE_REGISTRY: PageDefinition[] = [
   { path: "/uploads", label: "Excel Imports", module: "crm", anyOf: [r("lead:import"), r("work:import")] },
 
   // Sales
+  { path: "/deals/[id]", label: "Deal Details", module: "sales", anyOf: [r("deal:read", ["own", "team", "all"])] },
   { path: "/deals", label: "Sales Pipeline", module: "sales", anyOf: [r("deal:read", ["own", "team", "all"])] },
   { path: "/proposals", label: "Proposals", module: "sales", anyOf: [r("proposal:manage")] },
   { path: "/onboarding", label: "Client Onboarding", module: "sales", anyOf: [r("onboarding:finalize")] },
@@ -100,6 +105,8 @@ export const PAGE_REGISTRY: PageDefinition[] = [
   // Administration (protected Admin capabilities)
   { path: "/audit-logs", label: "Audit Logs", module: "admin", anyOf: [r("audit:read")] },
   { path: "/settings", label: "Settings", module: "admin", anyOf: [r("settings:manage")] },
+  { path: "/admin/feature-control", label: "Feature Control", module: "admin", anyOf: [r("settings:manage")] },
+  { path: "/admin/services", label: "Service Management", module: "admin", anyOf: [r("service:manage")] },
   { path: "/admin/roles/new", label: "New Role", module: "admin", anyOf: [r("user:manage_roles")] },
   { path: "/admin/roles", label: "Roles & Permissions", module: "admin", anyOf: [r("user:manage_roles")] },
   { path: "/admin/employee-access", label: "Employee Access", module: "admin", anyOf: [r("user:manage_roles")] },
@@ -127,6 +134,12 @@ export function requirementSatisfied(actor: ActorContext, req: PageRequirement):
 
 export function canAccessPageDefinition(actor: ActorContext, page: PageDefinition): boolean {
   if (actor.employmentStatus !== "active" && actor.employmentStatus !== "on_notice") return false;
+  // Feature availability (Admin Feature Control): a disabled module or page group
+  // refuses the route before any permission check.
+  if (actor.unavailableFeatures?.length) {
+    const blocked = new Set(actor.unavailableFeatures);
+    if (featuresForPage(page.path).some((k) => blocked.has(k))) return false;
+  }
   if (page.templateRoles) {
     if (actor.customRole) return false;
     if (!page.templateRoles.includes(actor.role)) return false;

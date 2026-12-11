@@ -16,6 +16,7 @@ import {
 } from "@ba/validation";
 import { AuditService } from "./audit.service";
 import { LeadService } from "./lead.service";
+import { LeadServiceRequirementService } from "./lead-service-requirements.service";
 import { assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
 import { TagService } from "./tag.service";
 
@@ -185,7 +186,7 @@ export class ClientService {
     const canCommercial =
       ctx.actor.role !== "sdr" && ctx.actor.role !== "hr";
 
-    const [reqRes, actRes, mtgRes, trfRes, dealRes, propRes, srvRes, termsRes, contactsRes, tagsByClient] = await Promise.all([
+    const [reqRes, actRes, mtgRes, trfRes, dealRes, propRes, srvRes, termsRes, contactsRes, tagsByClient, leadSrvRes, prjRes, onbRes] = await Promise.all([
       ctx.db.from("client_requirements").select("*").eq("client_id", clientId).order("captured_at", { ascending: false }),
       ctx.db.from("activities").select("*").eq("lead_id", client.lead_id).order("work_at", { ascending: false }).limit(50),
       ctx.db.from("meetings").select("*").eq("lead_id", client.lead_id).order("scheduled_at", { ascending: false }),
@@ -195,7 +196,12 @@ export class ClientService {
       canCommercial ? ctx.db.from("client_services").select("*").eq("client_id", clientId) : Promise.resolve({ data: [] }),
       canCommercial ? ctx.db.from("client_terms").select("*").eq("client_id", clientId) : Promise.resolve({ data: [] }),
       ctx.db.from("client_contacts").select("*").eq("client_id", clientId).order("is_primary", { ascending: false }).order("created_at", { ascending: true }),
-      TagService.getTagsForClients(ctx, [clientId])
+      TagService.getTagsForClients(ctx, [clientId]),
+      client.lead_id
+        ? LeadServiceRequirementService.list(ctx, client.lead_id).catch(() => ({ items: [], requirementsStatus: "not_confirmed" as const }))
+        : Promise.resolve({ items: [], requirementsStatus: "not_confirmed" as const }),
+      ctx.db.from("projects").select("id, project_code, name, status, deadline, created_at").eq("client_id", clientId).is("archived_at", null).order("created_at", { ascending: false }),
+      ctx.db.from("client_onboarding").select("*").eq("client_id", clientId).order("created_at", { ascending: false }).limit(1).maybeSingle()
     ]);
 
     client.tags = tagsByClient.get(clientId) ?? [];
@@ -206,6 +212,9 @@ export class ClientService {
       tags: client.tags,
       contacts: (contactsRes.data ?? []) as ClientContactRecord[],
       requirements: reqRes.data ?? [],
+      leadServices: leadSrvRes.items,
+      projects: prjRes.data ?? [],
+      onboarding: onbRes.data ?? null,
       activities: actRes.data ?? [],
       meetings: mtgRes.data ?? [],
       transfers: trfRes.data ?? [],
@@ -236,6 +245,11 @@ export class ClientService {
     let originalGeneratorId = ctx.actor.userId;
     let currentHandlerId = ctx.actor.userId;
     let teamId = ctx.actor.teamId;
+    let resolvedServices = [...input.interestedServices];
+    let resolvedServiceIds = [...(input.serviceIds ?? [])];
+    let resolvedBudgetPaise = input.budgetPaise ?? null;
+    let resolvedTimeline = input.expectedTimeline ?? null;
+    let resolvedNotes = input.requirementNotes ?? null;
 
     if (leadId) {
       const leadRes = await ctx.db.from("leads").select("*").eq("id", leadId).single();
@@ -263,15 +277,63 @@ export class ClientService {
         );
       }
 
+      const { items: leadServices } = await LeadServiceRequirementService.list(ctx, leadId).catch(() => ({ items: [] }));
+      if (resolvedServices.length === 0 && leadServices.length > 0) {
+        resolvedServices = leadServices.map((s) => s.serviceName || "Custom service");
+      }
+      if (resolvedServiceIds.length === 0) {
+        resolvedServiceIds = leadServices.map((s) => s.serviceId).filter((id): id is string => Boolean(id));
+      }
+      if (resolvedBudgetPaise == null) {
+        const primaryWithBudget = leadServices.find((s) => s.isPrimary && s.budgetPaise != null) ?? leadServices.find((s) => s.budgetPaise != null);
+        if (primaryWithBudget) resolvedBudgetPaise = primaryWithBudget.budgetPaise;
+      }
+      if (!resolvedTimeline) {
+        const withTimeline = leadServices.find((s) => s.isPrimary && s.expectedTimeline) ?? leadServices.find((s) => s.expectedTimeline);
+        if (withTimeline) resolvedTimeline = withTimeline.expectedTimeline;
+      }
+      if (!resolvedNotes) {
+        const notesList = leadServices.map((s) => s.requirements || s.notes).filter(Boolean);
+        if (notesList.length) resolvedNotes = notesList.join(" | ").slice(0, 2000);
+      }
+
+      if (resolvedServices.length === 0 && !lead.requirements_not_confirmed) {
+        throw new AppError("VALIDATION_ERROR", "Select at least one service for this prospective client.", 400);
+      }
+      if (resolvedServices.length === 0) {
+        resolvedServices = ["Requirements Pending Confirmation"];
+      }
+
       await ctx.db
         .from("leads")
         .update({
           status: input.interested ? "hot" : input.leadStatus,
+          workflow_status: "converted",
           interested: input.interested,
           next_follow_up_at: input.followUpAt ?? lead.next_follow_up_at
         })
         .eq("id", leadId);
     } else {
+      if (resolvedServices.length === 0) {
+        throw new AppError("VALIDATION_ERROR", "Select at least one service for this prospective client.", 400);
+      }
+
+      const dupCompany = await ctx.db
+        .from("clients")
+        .select("id, client_code")
+        .ilike("company_name", input.companyName)
+        .is("archived_at", null)
+        .limit(1)
+        .maybeSingle();
+      if (dupCompany.data) {
+        throw new AppError(
+          "CLIENT_ALREADY_EXISTS",
+          `Active client ${dupCompany.data.client_code} already exists for "${input.companyName}".`,
+          409,
+          dupCompany.data
+        );
+      }
+
       const fp = buildLeadDuplicateFingerprint({
         companyName: input.companyName,
         normalizedPhone: nPhone,
@@ -306,8 +368,11 @@ export class ClientService {
         status: input.interested ? "hot" : input.leadStatus,
         interested: input.interested,
         nextFollowUpAt: input.followUpAt ?? null,
-        notes: input.nextActionNotes ?? null
+        notes: input.nextActionNotes ?? null,
+        serviceIds: resolvedServiceIds
       });
+
+      await ctx.db.from("leads").update({ workflow_status: "converted" }).eq("id", createdLead.id);
 
       leadId = createdLead.id;
       originalGeneratorId = createdLead.original_generator_id;
@@ -343,12 +408,13 @@ export class ClientService {
       .from("client_requirements")
       .insert({
         client_id: client.id,
-        interested_services: input.interestedServices,
+        interested_services: resolvedServices,
+        service_ids: resolvedServiceIds,
         business_objectives: input.businessObjectives ?? null,
         scope_summary: input.scopeSummary,
-        budget_paise: input.budgetPaise ?? null,
-        expected_timeline: input.expectedTimeline ?? null,
-        notes: input.requirementNotes ?? null,
+        budget_paise: resolvedBudgetPaise,
+        expected_timeline: resolvedTimeline,
+        notes: resolvedNotes,
         captured_by: ctx.actor.userId,
         created_by: ctx.actor.userId
       })
@@ -404,6 +470,8 @@ export class ClientService {
         country: input.country,
         priority: input.priority ?? existing.priority ?? "medium",
         status: input.status ?? existing.status,
+        gstin: input.gstin ?? existing.gstin ?? null,
+        billing_address: input.billingAddress ?? existing.billing_address ?? null,
         notes: input.notes ?? null
       })
       .eq("id", clientId)

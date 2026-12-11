@@ -11,6 +11,8 @@ import {
   RECORD_SCOPES,
   requirePermission,
   resolveEffectiveAccess,
+  resolveFeatureAvailability,
+  summarizeUnavailable,
   slugifyRoleKey,
   type CustomRoleDefinition,
   type CustomRoleRegistryDocument,
@@ -23,6 +25,7 @@ import type { AccessScope, ActorContext, AppRole } from "@ba/types";
 import { AppError } from "@ba/utils";
 import { AuditService } from "./audit.service";
 import { assertValidUuid, parseOrThrow, type ServiceContext } from "./base";
+import { PermissionService } from "./permission.service";
 
 /** `application_settings` key holding the custom role registry (admin-only, sensitive). */
 export const CUSTOM_ROLE_SETTINGS_KEY = "rbac_custom_roles";
@@ -348,7 +351,7 @@ export class CustomRoleService {
     const userId = assertValidUuid(rawUserId, "employee");
     const profileRes = await ctx.db
       .from("profiles")
-      .select("id, full_name, employee_code, role, team_id, reporting_manager_id, employment_status, account_status, archived_at, permission_revision")
+      .select("id, full_name, employee_code, role, team_id, department_id, reporting_manager_id, employment_status, account_status, archived_at, permission_revision")
       .eq("id", userId)
       .maybeSingle<{
         id: string;
@@ -356,6 +359,7 @@ export class CustomRoleService {
         employee_code: string | null;
         role: AppRole;
         team_id: string | null;
+        department_id: string | null;
         reporting_manager_id: string | null;
         employment_status: string;
         account_status: string | null;
@@ -371,7 +375,18 @@ export class CustomRoleService {
       this.loadRegistry(ctx.db)
     ]);
     const customRole = this.resolveAssignedRole(registry.doc, userId);
+    const featureRows = await PermissionService.loadFeatureRows(ctx.db);
+    const { unavailableFeatures, blockedActions } = summarizeUnavailable(
+      resolveFeatureAvailability(featureRows, {
+        userId,
+        role: p.role,
+        customRoleId: customRole?.id ?? null,
+        teamId: p.team_id,
+        departmentId: p.department_id
+      })
+    );
     const base = {
+      blockedActions,
       role: p.role,
       employmentStatus: p.employment_status,
       accountStatus: p.account_status,
@@ -393,6 +408,7 @@ export class CustomRoleService {
       employmentStatus: active ? "active" : (p.employment_status as ActorContext["employmentStatus"]),
       mustChangePassword: false,
       effectivePermissions: scopes,
+      unavailableFeatures,
       customRole: customRole ? { id: customRole.id, name: customRole.name } : null
     });
     const actorNow = mkActor(now.scopes, now.eligible);

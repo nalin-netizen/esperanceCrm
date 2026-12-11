@@ -4,7 +4,7 @@ import { AppError } from "@esperance/ba";
 import { handleApiError, requireApiContext } from "@/lib/api-helpers";
 
 export async function GET(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiContext();
+  const { ctx, errorResponse } = await requireApiContext({ feature: "work" });
   if (!ctx) return errorResponse;
   try {
     const { searchParams } = new URL(req.url);

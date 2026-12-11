@@ -3,6 +3,9 @@
  *
  * Precedence, evaluated per action:
  *   1. Account / employment eligibility   (inactive, exited, disabled -> none)
+ *   1b. Feature availability              (Admin Feature Control switched the
+ *                                          feature off for this employee -> none;
+ *                                          availability never grants)
  *   2. Protected system rules             (Admin core actions are locked to "all";
  *                                          protected actions are never granted to
  *                                          non-Admin profiles by a custom role or override)
@@ -26,6 +29,7 @@ import {
 
 export type PermissionSource =
   | "eligibility"
+  | "feature_disabled"
   | "protected_rule"
   | "employee_deny"
   | "employee_grant"
@@ -58,6 +62,8 @@ export interface ResolverInput {
   customRole?: { id: string; name: string; scopes: Partial<Record<string, AccessScope>> } | null;
   overrides?: ResolverOverride[];
   now?: number;
+  /** Permission actions switched off by Admin Feature Control for this employee. */
+  blockedActions?: Iterable<string>;
   /** Skip step 1 (used only by the admin preview's "if active" column). */
   ignoreEligibility?: boolean;
 }
@@ -107,6 +113,7 @@ export function resolveEffectiveAccess(input: ResolverInput): ResolvedAccess {
   // A custom role never applies to an Admin profile: the Admin role is protected.
   const customRole = isAdmin ? null : input.customRole ?? null;
 
+  const blocked = new Set<string>(input.blockedActions ?? []);
   const scopes = {} as Record<PermissionAction, AccessScope>;
   const decisions = {} as Record<PermissionAction, PermissionDecision>;
   const set = (action: PermissionAction, d: PermissionDecision) => {
@@ -118,6 +125,12 @@ export function resolveEffectiveAccess(input: ResolverInput): ResolvedAccess {
     // 1. Eligibility
     if (!eligible && !input.ignoreEligibility) {
       set(action, { scope: "none", source: "eligibility", detail: "Account or employment is not active." });
+      continue;
+    }
+
+    // 1b. Feature availability
+    if (blocked.has(action)) {
+      set(action, { scope: "none", source: "feature_disabled", detail: "Feature is switched off in Feature Control." });
       continue;
     }
 

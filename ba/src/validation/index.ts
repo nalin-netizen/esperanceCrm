@@ -59,7 +59,10 @@ export const createLeadSchema = z
     priority: leadPrioritySchema.default("medium"),
     interested: z.boolean().default(false),
     nextFollowUpAt: z.string().datetime().optional().nullable(),
-    notes: z.string().trim().max(2000).optional().nullable()
+    notes: z.string().trim().max(2000).optional().nullable(),
+    /** Interested services (validated in LeadServiceRequirementService). Empty = requirements not confirmed. */
+    services: z.array(z.record(z.unknown())).max(30).optional(),
+    serviceRequirementsStatus: z.enum(["not_confirmed", "partially_confirmed", "confirmed"]).optional()
   })
   .refine((v) => Boolean(v.phone?.trim() || v.email?.trim()), {
     message: "Either a valid phone number or email address is required for a lead.",
@@ -103,7 +106,8 @@ export const registerProspectSchema = z
     industry: z.string().trim().max(120).optional().nullable(),
     city: z.string().trim().max(120).optional().nullable(),
     country: z.string().trim().min(2).max(80).default("India"),
-    interestedServices: z.array(z.string().trim().min(1)).min(1, "Select at least one service."),
+    interestedServices: z.array(z.string().trim().min(1)).default([]),
+    serviceIds: z.array(uuidSchema).optional(),
     businessObjectives: z.string().trim().max(2000).optional().nullable(),
     scopeSummary: z.string().trim().min(5, "Scope summary must be at least 5 characters.").max(4000),
     budgetPaise: z.number().int().nonnegative().max(1_000_000_000_00).optional().nullable(),
@@ -272,6 +276,8 @@ export const updateClientSchema = z.object({
   country: z.string().trim().min(2).max(80).default("India"),
   priority: leadPrioritySchema.optional(),
   status: clientStatusSchema.optional(),
+  gstin: z.string().trim().max(24).optional().nullable(),
+  billingAddress: z.string().trim().max(500).optional().nullable(),
   notes: z.string().trim().max(2000).optional().nullable()
 });
 
@@ -323,3 +329,4 @@ export const createDesignationSchema = z.object({
 });
 
 export * from "./onboarding";
+export * from "./collaboration";

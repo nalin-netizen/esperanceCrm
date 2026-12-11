@@ -46,7 +46,7 @@ export function isTransientAuthError(err: { name?: string; status?: number }): b
 }
 
 const PROFILE_ACTOR_COLUMNS =
-  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, account_status, archived_at, must_change_password, permission_revision";
+  "id, employee_code, email, full_name, role, team_id, reporting_manager_id, employment_status, account_status, archived_at, must_change_password, permission_revision, department_id";
 
 export class AuthService {
   static async resolveActorFromToken(accessToken: string): Promise<ActorContext> {
@@ -122,7 +122,7 @@ export class AuthService {
       );
     }
 
-    const { effectivePermissions, customRole } = await PermissionService.resolveActorAccess(db, profile);
+    const { effectivePermissions, customRole, unavailableFeatures } = await PermissionService.resolveActorAccess(db, profile);
 
     return {
       userId: profile.id,

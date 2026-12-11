@@ -5,6 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Activity,
+  AlarmClock,
+  SlidersHorizontal,
   ArrowLeftRight,
   BarChart3,
   Bell,
@@ -21,6 +23,7 @@ import {
   CreditCard,
   FileSpreadsheet,
   FileText,
+  FolderKanban,
   Gauge,
   Home,
   Inbox,
@@ -57,6 +60,9 @@ import { Badge, Button, Input } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+  AlarmClock,
+  SlidersHorizontal,
+  FolderKanban,
   Home,
   Inbox,
   CalendarDays,
@@ -139,6 +145,8 @@ export function AppShell({
   }, [profileOpen]);
 
   const recentSearchesKey = `${RECENT_SEARCHES_KEY_PREFIX}${actor.userId}`;
+  // Feature Control: hide global search when it is switched off (the API refuses it too).
+  const searchEnabled = !(actor.unavailableFeatures ?? []).includes("system.global_search");
 
   React.useEffect(() => {
     try {
@@ -165,7 +173,7 @@ export function AppShell({
 
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (searchEnabled && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSearchOpen((prev) => !prev);
       } else if (e.key === "Escape") {
@@ -175,7 +183,7 @@ export function AppShell({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [searchEnabled]);
 
   React.useEffect(() => {
     if (!searchOpen || searchQuery.trim().length < 2) {
@@ -478,6 +486,7 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            {searchEnabled ? (
             <Button
               variant="outline"
               size="sm"
@@ -493,6 +502,7 @@ export function AppShell({
                 Ctrl+K
               </kbd>
             </Button>
+            ) : null}
 
             <HeaderAttendanceControls fullName={actor.fullName} />
 

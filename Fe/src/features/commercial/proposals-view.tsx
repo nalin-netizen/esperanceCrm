@@ -1,17 +1,24 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { type ColumnDef } from "@tanstack/react-table";
-import { Archive, FileText, Pencil, Plus, Send, X, Check } from "lucide-react";
+import { Archive, Check, Download, FileText, Pencil, Plus, RotateCcw, Send, X } from "lucide-react";
 import { toast } from "sonner";
-import { createProposalSchema, formatDate, formatInrFromPaise, updateDraftProposalSchema, type ProposalStatus } from "@esperance/ba/shared-core";
+import { createProposalSchema, formatDate, formatInrFromPaise, routes, updateDraftProposalSchema, type ProposalStatus } from "@esperance/ba/shared-core";
 import { PageHeader, StatusBadge } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
 import { SearchSelect, type SearchSelectOption } from "@/components/forms/search-select";
 import { DataTable } from "@/components/tables/data-table";
 import { useListQueryState } from "@/components/tables/use-list-query-state";
-import { Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
+import { Badge, Button, Card, CardContent, CardHeader, CardTitle, Drawer, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
 import { archiveProposalAction, createProposalAction, updateDraftProposalAction, updateProposalStatusAction } from "./actions";
+import {
+  getProposalDownloadUrlAction,
+  restoreProposalAction,
+  reviewProposalApprovalAction,
+  submitProposalApprovalAction
+} from "@/features/services/actions";
 
 import { callAction } from "@/lib/action-result";
 type ProposalRow = Record<string, unknown>;
@@ -31,7 +38,9 @@ export function ProposalsView({
   statusFilter,
   archivedOnly = false,
   search,
-  canManage = false
+  canManage = false,
+  canApprove = false,
+  canRestore = false
 }: {
   /** One server-filtered page of proposal versions (newest first). */
   proposals: ProposalRow[];
@@ -42,6 +51,8 @@ export function ProposalsView({
   archivedOnly?: boolean;
   search: string;
   canManage?: boolean;
+  canApprove?: boolean;
+  canRestore?: boolean;
 }) {
   const listState = useListQueryState();
   const [selectedId, setSelectedId] = React.useState<string>(String(proposals[0]?.id || ""));
@@ -219,11 +230,15 @@ export function ProposalsView({
       accessorKey: "title",
       header: "Proposal",
       cell: ({ row }) => {
-        const deal = row.original.deal as { deal_code?: string } | null;
+        const deal = row.original.deal as { id?: string; deal_code?: string } | null;
         return (
           <div>
             <p className="font-medium">{String(row.original.title)}</p>
-            {deal?.deal_code ? <p className="font-mono text-xs text-muted-foreground">{deal.deal_code}</p> : null}
+            {deal?.deal_code ? (
+              <Link href={routes.deal({ id: String(deal.id ?? row.original.deal_id), code: deal.deal_code })} className="font-mono text-xs text-primary hover:underline">
+                {deal.deal_code}
+              </Link>
+            ) : null}
           </div>
         );
       }
@@ -311,9 +326,36 @@ export function ProposalsView({
                 </div>
                 <div className="flex justify-between"><span className="text-muted-foreground">File</span><span>{String(selected.file_name)}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Status</span><StatusBadge value={String(selected.status)} domain="proposal" /></div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Internal Approval</span>
+                  <Badge tone={selected.approval_status === "approved" ? "success" : selected.approval_status === "pending_approval" ? "info" : "neutral"}>
+                    {String(selected.approval_status ?? "not_submitted").replace(/_/g, " ")}
+                  </Badge>
+                </div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Sent Date</span><span>{selected.sent_at ? formatDate(String(selected.sent_at)) : "Draft"}</span></div>
                 <div className="flex justify-between"><span className="text-muted-foreground">Last Updated</span><span>{formatDate(String(selected.updated_at))}</span></div>
+                {selected.approval_notes ? <p className="rounded border border-border bg-muted/40 p-2 text-xs">Approval notes: {String(selected.approval_notes)}</p> : null}
                 {selected.notes ? <p className="border-t border-border pt-2 text-secondary-foreground">{String(selected.notes)}</p> : null}
+
+                {selected.file_id ? (
+                  <div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        try {
+                          const dl = await callAction(getProposalDownloadUrlAction(String(selected.id)));
+                          if (dl.downloadUrl) window.open(dl.downloadUrl, "_blank", "noopener,noreferrer");
+                          else toast.error("No download URL available.");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Unable to download PDF.");
+                        }
+                      }}
+                    >
+                      <Download className="h-4 w-4" /> Download Proposal PDF
+                    </Button>
+                  </div>
+                ) : null}
 
                 {canManage && !selected.archived_at ? (
                   <div className="flex flex-wrap gap-2 border-t border-border pt-3">
@@ -324,6 +366,65 @@ export function ProposalsView({
                         </Button>
                         <Button size="sm" variant="outline" disabled={saving} onClick={() => transitionStatus(String(selected.id), "sent")}>
                           <Send className="h-4 w-4" /> Mark Sent
+                        </Button>
+                      </>
+                    ) : null}
+                    {(!selected.approval_status || selected.approval_status === "not_submitted" || selected.approval_status === "changes_requested") ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={saving}
+                        onClick={async () => {
+                          setSaving(true);
+                          try {
+                            await callAction(submitProposalApprovalAction(String(selected.id)));
+                            toast.success("Submitted proposal for approval.");
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Unable to submit for approval.");
+                          } finally {
+                            setSaving(false);
+                          }
+                        }}
+                      >
+                        Submit for Approval
+                      </Button>
+                    ) : null}
+                    {canApprove && selected.approval_status === "pending_approval" ? (
+                      <>
+                        <Button
+                          size="sm"
+                          disabled={saving}
+                          onClick={async () => {
+                            setSaving(true);
+                            try {
+                              await callAction(reviewProposalApprovalAction(String(selected.id), "approved"));
+                              toast.success("Proposal approved.");
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Unable to approve proposal.");
+                            } finally {
+                              setSaving(false);
+                            }
+                          }}
+                        >
+                          <Check className="h-4 w-4" /> Approve Internal
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={saving}
+                          onClick={async () => {
+                            setSaving(true);
+                            try {
+                              await callAction(reviewProposalApprovalAction(String(selected.id), "changes_requested", "Revisions requested prior to client issue."));
+                              toast.success("Marked changes requested.");
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Unable to request changes.");
+                            } finally {
+                              setSaving(false);
+                            }
+                          }}
+                        >
+                          Request Changes
                         </Button>
                       </>
                     ) : null}
@@ -342,6 +443,27 @@ export function ProposalsView({
                         <Archive className="h-4 w-4" /> Archive
                       </Button>
                     ) : null}
+                  </div>
+                ) : selected.archived_at && canRestore ? (
+                  <div className="border-t border-border pt-3">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={saving}
+                      onClick={async () => {
+                        setSaving(true);
+                        try {
+                          await callAction(restoreProposalAction(String(selected.id)));
+                          toast.success("Proposal restored.");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Unable to restore proposal.");
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                    >
+                      <RotateCcw className="h-4 w-4" /> Restore Proposal
+                    </Button>
                   </div>
                 ) : null}
               </CardContent>

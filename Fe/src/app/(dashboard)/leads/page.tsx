@@ -4,6 +4,7 @@ import {
   getPermissionScope,
   LeadService,
   ReportService,
+  ServiceCatalogService,
   TagService,
   UserService,
   type LeadPriority,
@@ -51,11 +52,13 @@ export default async function LeadsPage({
   const priority = oneOf(params.priority, LEAD_PRIORITIES);
   const tagId = firstParam(params.tag) || undefined;
   const source = firstParam(params.source) || undefined;
+  const serviceId = firstParam(params.service) || undefined;
+  const serviceCategoryId = firstParam(params.scat) || undefined;
   const archivedOnly = firstParam(params.archived) === "1" && view === "table";
   const sortBy = oneOf(params.sort, SORT_COLS) ?? "created_at";
   const sortOrder = firstParam(params.dir) === "asc" ? "asc" : "desc";
 
-  const [listRes, boardCols, sourceSummary, availableTags] = await Promise.all([
+  const [listRes, boardCols, sourceSummary, availableTags, catalog] = await Promise.all([
     view === "table"
       ? LeadService.listLeads(ctx, {
           page,
@@ -66,6 +69,8 @@ export default async function LeadsPage({
           priority,
           tagId,
           source,
+          serviceId,
+          serviceCategoryId,
           archivedOnly,
           sortBy,
           sortOrder
@@ -75,8 +80,14 @@ export default async function LeadsPage({
       ? LeadService.getLeadBoard(ctx, { search, temperature, priority, tagId })
       : Promise.resolve(null),
     ReportService.getLeadSourceReport(ctx),
-    TagService.listTags(ctx)
+    TagService.listTags(ctx),
+    ServiceCatalogService.list(ctx, { selectable: true }).catch(() => ({ categories: [], uncategorised: [] }))
   ]);
+  const serviceCategories = catalog.categories.map((c) => ({ id: c.id, name: c.name }));
+  const serviceOptions = [
+    ...catalog.categories.flatMap((c) => c.services.map((s) => ({ id: s.id, code: s.code, name: s.name, categoryId: c.id }))),
+    ...catalog.uncategorised.map((s) => ({ id: s.id, code: s.code, name: s.name, categoryId: "" }))
+  ];
 
   const personIds = new Set<string>();
   for (const l of listRes.items) {
@@ -111,6 +122,10 @@ export default async function LeadsPage({
       priorityFilter={priority ?? "all"}
       tagFilter={tagId ?? "all"}
       sourceFilter={source ?? "all"}
+      serviceFilter={serviceId ?? "all"}
+      serviceCategoryFilter={serviceCategoryId ?? "all"}
+      serviceCategories={serviceCategories}
+      serviceOptions={serviceOptions}
       archivedOnly={archivedOnly}
       sortBy={sortBy}
       sortOrder={sortOrder}

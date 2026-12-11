@@ -190,6 +190,8 @@ export interface ActorContext {
   effectivePermissions?: Record<string, AccessScope>;
   /** Dynamic custom role replacing the template role's application permissions. */
   customRole?: { id: string; name: string } | null;
+  /** Feature keys switched off for this actor by Admin Feature Control (modules, page groups, system features). */
+  unavailableFeatures?: string[];
 }
 
 export interface PaginatedResult<T> {
@@ -262,6 +264,10 @@ export interface LeadRecord {
   created_at: string;
   updated_at: string;
   tags?: TagRecord[];
+  /** Interested services (migration 0038), primary first. */
+  requirements_status?: string | null;
+  services?: Array<{ serviceId?: string | null; name: string; isPrimary: boolean; isOther: boolean }>;
+  service_requirements_status?: "not_confirmed" | "partially_confirmed" | "confirmed";
 }
 
 export interface TagRecord {

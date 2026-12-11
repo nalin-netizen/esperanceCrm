@@ -3,7 +3,7 @@ import { AuthService } from "@esperance/ba";
 import { handleApiError, requireApiContext } from "@/lib/api-helpers";
 
 export async function POST(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiContext();
+  const { ctx, errorResponse } = await requireApiContext({ allowPendingPasswordChange: true });
   if (errorResponse || !ctx) return errorResponse;
 
   try {

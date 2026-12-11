@@ -586,6 +586,10 @@ const devTables: Record<string, Row[]> = (devGlobals.__eosDevTables ??= {
   leave_requests: [],
   attendance_corrections: [],
   employee_status_state: [],
+  service_workflow_templates: [],
+  deal_service_items: [],
+  proposal_service_items: [],
+  project_services: [],
   departments: [
     { id: "d1000000-0000-4000-8000-000000000001", name: "Executive & Administration", code: "EXEC", is_active: true },
     { id: "d1000000-0000-4000-8000-000000000002", name: "Sales & Business Development", code: "SALES", is_active: true },
@@ -1098,6 +1102,9 @@ export function createLocalDevSupabaseShim(actorId: string | null = null): Supab
           }
           if (tableName === "deals" && !rec.deal_code) {
             rec.deal_code = `ESP-D-${String(rows.length + 1).padStart(6, "0")}`;
+          }
+          if (tableName === "projects" && !rec.project_code) {
+            rec.project_code = `ESP-P-${String(rows.length + 1).padStart(6, "0")}`;
           }
           if (tableName === "profiles" && !rec.employee_code) {
             rec.employee_code = `ESP-E-${String(rows.length + 1).padStart(4, "0")}`;

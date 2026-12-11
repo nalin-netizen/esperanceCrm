@@ -3,7 +3,7 @@ import { SearchService, withTiming } from "@esperance/ba";
 import { handleApiError, requireApiContext } from "@/lib/api-helpers";
 
 export async function GET(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiContext();
+  const { ctx, errorResponse } = await requireApiContext({ feature: "system.global_search" });
   if (errorResponse || !ctx) return errorResponse;
 
   try {

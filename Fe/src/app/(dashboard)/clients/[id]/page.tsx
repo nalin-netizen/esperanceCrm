@@ -9,6 +9,7 @@ import { Card, CardContent } from "@/components/ui/primitives";
 import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { ClientProfileTabs } from "@/features/crm/client-profile-tabs";
+import { RecordCollaboration } from "@/features/collaboration/record-collaboration";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
 
 export const dynamic = "force-dynamic";
@@ -119,10 +120,14 @@ export default async function ClientDetailPage({ params }: Params) {
         deals={canCommercial ? detail.deals : []}
         proposals={canCommercial ? detail.proposals : []}
         services={canCommercial ? detail.services : []}
+        leadServices={detail.leadServices ?? []}
+        projects={detail.projects ?? []}
         terms={canCommercial ? detail.terms : []}
         canCommercial={canCommercial}
         canArchive={canArchive}
       />
+
+      <RecordCollaboration ctx={ctx} entityType="client" entityId={client.id} />
     </div>
   );
 }

@@ -14,7 +14,8 @@ import {
 import { assignLeadsAction, createLeadAction, updateLeadAction } from "@/features/crm/actions";
 import { SearchSelect, type SearchSelectOption } from "@/components/forms/search-select";
 import { Button, Drawer, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
-import { callAction } from "@/lib/action-result";
+import { ActionError, callAction } from "@/lib/action-result";
+import { ServicePicker, type ServicePickerValue } from "@/features/services/service-picker";
 
 function toDateTimeLocal(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -56,10 +57,18 @@ export function LeadFormDrawer({
     nextFollowUpLocal: "",
     notes: ""
   });
+  const [services, setServices] = React.useState<ServicePickerValue>({ serviceIds: [], primaryId: null });
+  const [requirementsUnknown, setRequirementsUnknown] = React.useState(false);
+  const [otherOn, setOtherOn] = React.useState(false);
+  const [otherText, setOtherText] = React.useState("");
 
   React.useEffect(() => {
     if (!open) return;
     setFieldErrors({});
+    setServices({ serviceIds: [], primaryId: null });
+    setRequirementsUnknown(false);
+    setOtherOn(false);
+    setOtherText("");
     if (lead) {
       setForm({
         companyName: lead.company_name || "",
@@ -118,6 +127,26 @@ export function LeadFormDrawer({
       }
       nextFollowUpAt = dt.toISOString();
     }
+    // Service requirements (create only; on an existing lead they are edited on the lead page).
+    let servicePayload: Record<string, unknown> = {};
+    if (!isEdit) {
+      const otherDescription = otherOn ? otherText.trim() : "";
+      if (otherOn && otherDescription.length < 3) {
+        setFieldErrors({ otherService: "Describe the other requirement (at least 3 characters)." });
+        toast.error("Describe the other requirement, or untick Other.");
+        return;
+      }
+      const items: Array<Record<string, unknown>> = requirementsUnknown
+        ? []
+        : [
+            ...services.serviceIds.map((id) => ({ serviceId: id, isPrimary: id === services.primaryId })),
+            ...(otherDescription ? [{ otherDescription, isPrimary: services.serviceIds.length === 0 }] : [])
+          ];
+      servicePayload = {
+        services: items,
+        serviceRequirementsStatus: items.length ? "partially_confirmed" : "not_confirmed"
+      };
+    }
     const schema = isEdit ? updateLeadSchema : createLeadSchema;
     const parsed = schema.safeParse({
       companyName: form.companyName,
@@ -137,7 +166,8 @@ export function LeadFormDrawer({
       priority: form.priority,
       interested: form.interested,
       nextFollowUpAt,
-      notes: form.notes || null
+      notes: form.notes || null,
+      ...servicePayload
     });
 
     if (!parsed.success) {
@@ -163,6 +193,12 @@ export function LeadFormDrawer({
       }
       onClose();
     } catch (err) {
+      if (err instanceof ActionError && err.code === "LEAD_SAVED_SERVICES_FAILED") {
+        // The lead exists; closing avoids creating a duplicate on retry.
+        toast.warning(err.message, { duration: 10_000 });
+        onClose();
+        return;
+      }
       toast.error(err instanceof Error ? err.message : "Failed to save lead");
     } finally {
       setSaving(false);
@@ -268,6 +304,36 @@ export function LeadFormDrawer({
             </SelectNative>
           </FormField>
         </div>
+        {!isEdit ? (
+          <section className="space-y-2 rounded-lg border border-border p-3" aria-labelledby="lead-services-heading">
+            <h3 id="lead-services-heading" className="text-sm font-semibold">Service requirements</h3>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                className="accent-primary"
+                checked={requirementsUnknown}
+                onChange={(e) => setRequirementsUnknown(e.target.checked)}
+              />
+              Requirements not confirmed yet
+            </label>
+            {!requirementsUnknown ? (
+              <>
+                <ServicePicker value={services} onChange={setServices} />
+                <label className="flex items-center gap-2 text-xs font-medium">
+                  <input type="checkbox" className="accent-primary" checked={otherOn} onChange={(e) => setOtherOn(e.target.checked)} />
+                  Other (not in the catalogue)
+                </label>
+                {otherOn ? (
+                  <FormField label="Describe the requirement" required error={fieldErrors.otherService}>
+                    <Input value={otherText} maxLength={300} onChange={(e) => setOtherText(e.target.value)} />
+                  </FormField>
+                ) : null}
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">You can add services later on the lead page.</p>
+            )}
+          </section>
+        ) : null}
         <FormField label="Next Follow-Up Date & Time">
           <Input
             type="datetime-local"

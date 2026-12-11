@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { LeadService } from "@esperance/ba";
+import { LeadService, LeadServiceRequirementService } from "@esperance/ba";
 import { requirePageAccess } from "@/lib/supabase/server";
 import { ProspectWizard } from "@/features/crm/prospect-wizard";
 
@@ -17,6 +17,15 @@ export default async function RegisterProspectPage({
   const preselected = params.leadId
     ? leadsRes.items.find((l) => l.id === params.leadId) ?? null
     : null;
+  const preselectedServices = preselected
+    ? await LeadServiceRequirementService.list(ctx, preselected.id).catch(() => ({ items: [] }))
+    : { items: [] };
 
-  return <ProspectWizard availableLeads={leadsRes.items} preselectedLead={preselected} />;
+  return (
+    <ProspectWizard
+      availableLeads={leadsRes.items}
+      preselectedLead={preselected}
+      preselectedServices={preselectedServices.items}
+    />
+  );
 }

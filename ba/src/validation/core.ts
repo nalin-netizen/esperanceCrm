@@ -681,6 +681,8 @@ export const createWorkItemSchema = z
     ownerId: uuidSchema.optional().nullable(),
     relatedEntityType: z.enum(["lead", "client", "deal", "meeting"]).optional().nullable(),
     relatedEntityId: uuidSchema.optional().nullable(),
+    projectId: uuidSchema.optional().nullable(),
+    serviceId: uuidSchema.optional().nullable(),
     workType: workTypeField.optional(),
     acceptanceCriteria: acceptanceCriteriaField,
     estimatedMinutes: estimatedMinutesField,

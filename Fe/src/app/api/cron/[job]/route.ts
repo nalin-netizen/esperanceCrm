@@ -11,7 +11,8 @@ const ALLOWED_JOBS = new Set<ScheduledJobName>([
   "performance_notifications_daily",
   "monthly_kpi_rollover",
   "weekly_kpi_digest",
-  "attendance_end_of_day_finalize"
+  "attendance_end_of_day_finalize",
+  "reminders_due_dispatch"
 ]);
 
 function isValidCronToken(authHeader: string | null, secret: string | undefined): boolean {

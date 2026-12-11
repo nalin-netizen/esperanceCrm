@@ -7,7 +7,10 @@ import {
   PERMISSION_MATRIX,
   requirePermission,
   resolveEffectiveAccess,
+  resolveFeatureAvailability,
+  summarizeUnavailable,
   type AccessScope,
+  type FeatureConfigRow,
   type PermissionAction,
   type ResolverOverride
 } from "@ba/authorization";
@@ -65,15 +68,28 @@ export class PermissionService {
    */
   static async resolveActorAccess(
     db: SupabaseClient,
-    profile: { id: string; role: AppRole; employment_status?: string | null; account_status?: string | null; archived_at?: string | null }
-  ): Promise<{ effectivePermissions: Record<string, AccessScope>; customRole: { id: string; name: string } | null }> {
-    const [roleRes, overrideRes, registry] = await Promise.all([
+    profile: {
+      id: string;
+      role: AppRole;
+      employment_status?: string | null;
+      account_status?: string | null;
+      archived_at?: string | null;
+      team_id?: string | null;
+      department_id?: string | null;
+    }
+  ): Promise<{
+    effectivePermissions: Record<string, AccessScope>;
+    customRole: { id: string; name: string } | null;
+    unavailableFeatures: string[];
+  }> {
+    const [roleRes, overrideRes, registry, featureRows] = await Promise.all([
       db.from("role_permissions").select("action, scope").eq("role", profile.role),
       db
         .from("employee_permission_overrides")
         .select("action, mode, scope, effective_from, expires_at")
         .eq("user_id", profile.id),
-      CustomRoleService.loadRegistry(db)
+      CustomRoleService.loadRegistry(db),
+      PermissionService.loadFeatureRows(db)
     ]);
 
     if ((roleRes.error || overrideRes.error) && isSupabaseConfigured()) {
@@ -86,7 +102,16 @@ export class PermissionService {
     }
 
     const customRole = CustomRoleService.resolveAssignedRole(registry.doc, profile.id);
+    const featureStatus = resolveFeatureAvailability(featureRows, {
+      userId: profile.id,
+      role: profile.role,
+      customRoleId: customRole?.id ?? null,
+      departmentId: profile.department_id ?? null,
+      teamId: profile.team_id ?? null
+    });
+    const { unavailableFeatures, blockedActions } = summarizeUnavailable(featureStatus);
     const resolved = resolveEffectiveAccess({
+      blockedActions,
       role: profile.role,
       employmentStatus: profile.employment_status ?? "active",
       accountStatus: profile.account_status ?? null,
@@ -97,8 +122,26 @@ export class PermissionService {
     });
     return {
       effectivePermissions: resolved.scopes,
-      customRole: customRole ? { id: customRole.id, name: customRole.name } : null
+      customRole: customRole ? { id: customRole.id, name: customRole.name } : null,
+      unavailableFeatures
     };
+  }
+
+  /**
+   * Feature Control rows visible to the caller (RLS: shared scopes plus the
+   * caller's own employee rows). A missing table (migration 0035 not applied
+   * yet) means "no configuration"; any other failure fails closed.
+   */
+  static async loadFeatureRows(db: SupabaseClient): Promise<FeatureConfigRow[]> {
+    const res = await db
+      .from("feature_configurations")
+      .select("feature_key, scope_type, scope_ref, mode, effective_from, expires_at");
+    if (res.error) {
+      const code = (res.error as { code?: string }).code ?? "";
+      if (code === "42P01" || code === "PGRST205" || !isSupabaseConfigured()) return [];
+      throw new AppError("PERMISSION_LOOKUP_FAILED", "Unable to verify feature availability.", 503, res.error.message);
+    }
+    return (res.data ?? []) as FeatureConfigRow[];
   }
 
   /** Back-compat wrapper: effective scopes for an (assumed active) user. */

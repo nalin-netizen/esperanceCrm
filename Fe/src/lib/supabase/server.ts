@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { createServerClient } from "@supabase/ssr";
 import {
   AppError,
+  assertFeatureAvailable,
   AuthService,
   canAccessPageDefinition,
   canPerform,
@@ -91,6 +92,8 @@ async function resolveServiceContext(): Promise<ServiceContext | null> {
 export async function requireServiceContext(options?: {
   requiredAction?: PermissionAction;
   requiredAnyAction?: PermissionAction[];
+  /** Feature Control key that must be available (e.g. "work"); refused with FEATURE_DISABLED. */
+  feature?: string;
 }): Promise<ServiceContext> {
   let ctx: ServiceContext | null = null;
   try {
@@ -109,7 +112,13 @@ export async function requireServiceContext(options?: {
   if (!ctx) {
     redirect("/login");
   }
+  // A temporary password must be replaced before any page or server action
+  // runs (the change-password page posts to its own API route instead).
+  if (ctx.actor.mustChangePassword) {
+    redirect("/change-password");
+  }
 
+  if (options?.feature) assertFeatureAvailable(ctx.actor, options.feature);
   if (options?.requiredAction && !canPerform(ctx.actor, options.requiredAction)) {
     redirect("/access-denied");
   }

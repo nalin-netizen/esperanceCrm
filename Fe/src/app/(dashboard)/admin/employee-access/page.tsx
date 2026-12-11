@@ -16,7 +16,8 @@ const SOURCE_LABEL: Record<PermissionSource, string> = {
   employee_grant: "Employee grant",
   custom_role: "Custom role",
   role_template: "Template role",
-  default_deny: "Default deny"
+  default_deny: "Default deny",
+  feature_disabled: "Feature turned off"
 };
 
 export default async function EmployeeAccessPage({ searchParams }: { searchParams: Promise<{ employee?: string }> }) {

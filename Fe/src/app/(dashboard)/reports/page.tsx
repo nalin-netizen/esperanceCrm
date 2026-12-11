@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Download } from "lucide-react";
-import { canPerform, formatInrFromPaise, getPermissionScope, ReportService, type ServiceContext } from "@esperance/ba";
+import { canPerform, formatInrFromPaise, getPermissionScope, ReportService, ServiceCatalogService, type ServiceContext } from "@esperance/ba";
 import { requirePageAccess } from "@/lib/supabase/server";
 import { EosBarChart } from "@/components/charts/lazy-charts";
 import { PageHeader } from "@/components/shared/kpi-card";
@@ -35,6 +35,55 @@ async function PipelineSummaryCard({ ctx }: { ctx: ServiceContext }) {
       </CardHeader>
       <CardContent>
         <EosBarChart data={pipeline.stages} xKey="stage" yKey="count" seriesLabel="Deals" colorMode="semantic" showLegend />
+      </CardContent>
+    </Card>
+  );
+}
+
+async function ServiceBusinessReportCard({ ctx }: { ctx: ServiceContext }) {
+  const report = await ServiceCatalogService.getServiceBusinessReport(ctx).catch(() => null);
+  if (!report) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          Service Business Performance ({report.overallUniqueLeads} unique leads · {report.overallWonDealsCount} won deals ·{" "}
+          {formatInrFromPaise(report.overallWonValuePaise)} won)
+        </CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Multi-service leads count once overall; multi-service deals split by commercial line item without double-counting revenue.
+        </p>
+      </CardHeader>
+      <CardContent className="overflow-x-auto p-0">
+        <table className="w-full text-sm">
+          <thead className="border-b border-border text-left text-xs text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Service</th>
+              <th className="px-4 py-2 font-medium">Leads</th>
+              <th className="px-4 py-2 font-medium">Prospects</th>
+              <th className="px-4 py-2 font-medium">Open / Won Deals</th>
+              <th className="px-4 py-2 font-medium">Proposals</th>
+              <th className="px-4 py-2 font-medium">Won Revenue</th>
+              <th className="px-4 py-2 font-medium">Projects</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {report.rows.map((r) => (
+              <tr key={r.serviceId}>
+                <td className="px-4 py-2">
+                  <div className="font-medium text-foreground">{r.serviceName}</div>
+                  <div className="font-mono text-[11px] text-muted-foreground">{r.serviceCode}{r.categoryName ? ` · ${r.categoryName}` : ""}</div>
+                </td>
+                <td className="px-4 py-2 tabular-nums">{r.leadsCount}</td>
+                <td className="px-4 py-2 tabular-nums">{r.prospectsCount}</td>
+                <td className="px-4 py-2 tabular-nums">{r.openDealsCount} / {r.wonDealsCount}</td>
+                <td className="px-4 py-2 tabular-nums">{r.proposalsCount} ({r.acceptedProposalsCount} accepted)</td>
+                <td className="px-4 py-2 tabular-nums font-medium">{formatInrFromPaise(r.wonRevenuePaise)}</td>
+                <td className="px-4 py-2 tabular-nums">{r.activeProjectsCount} active · {r.completedProjectsCount} done</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </CardContent>
     </Card>
   );
@@ -123,6 +172,12 @@ export default async function ReportsPage() {
           </Suspense>
         ) : null}
       </div>
+
+      {ctx.actor.role === "admin" || ctx.actor.role === "ops_manager" || ctx.actor.role === "manager" ? (
+        <Suspense fallback={<ChartSkeleton />}>
+          <ServiceBusinessReportCard ctx={ctx} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

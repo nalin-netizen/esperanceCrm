@@ -25,6 +25,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primit
 import { ButtonLink } from "@/components/ui/button-link";
 import { RecordCrumb } from "@/components/layout/record-crumb";
 import { LeadDetailWorkspace } from "@/features/crm/lead-detail-tabs";
+import { RecordCollaboration } from "@/features/collaboration/record-collaboration";
+import { LeadServicesPanel } from "@/features/services/lead-services-panel";
 import { RecordUnavailable, toRecordLoadFailure, type RecordLoad } from "@/lib/record-page";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +58,7 @@ export default async function LeadDetailPage({ params }: Params) {
   if (result.status !== "ok") {
     return <RecordUnavailable status={result.status} backHref={routes.leads} backLabel="Back to Leads" />;
   }
-  const { lead, client, activities, meetings, transfers, assignments } = result.data;
+  const { lead, client, activities, meetings, transfers, assignments, services, requirementsStatus } = result.data;
   const canonical = routes.lead({ id: lead.id, code: lead.lead_code });
   if (canonical !== `/leads/${id}`) redirect(canonical);
 
@@ -102,8 +104,8 @@ export default async function LeadDetailPage({ params }: Params) {
         actions={
           <>
             <ButtonLink href={routes.leads} variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /> Back to Leads</ButtonLink>
-            <ButtonLink href={routes.activities} variant="outline" size="sm"><PhoneCall className="h-4 w-4" /> Log Activity</ButtonLink>
-            <ButtonLink href={routes.meetings} variant="outline" size="sm"><Calendar className="h-4 w-4" /> Schedule Meeting</ButtonLink>
+            <ButtonLink href={`${routes.activities}?leadId=${lead.id}`} variant="outline" size="sm"><PhoneCall className="h-4 w-4" /> Log Activity</ButtonLink>
+            <ButtonLink href={`${routes.meetings}?leadId=${lead.id}`} variant="outline" size="sm"><Calendar className="h-4 w-4" /> Schedule Meeting</ButtonLink>
             {!client ? (
               <ButtonLink href={routes.registerProspect(lead.id)} size="sm"><UserPlus className="h-4 w-4" /> Register Prospect</ButtonLink>
             ) : (
@@ -115,7 +117,13 @@ export default async function LeadDetailPage({ params }: Params) {
       />
 
       <div className="grid gap-6 lg:grid-cols-3">
-        <div className="lg:col-span-2">
+        <div className="space-y-6 lg:col-span-2">
+          <LeadServicesPanel
+            leadId={lead.id}
+            initialItems={services}
+            initialReqStatus={requirementsStatus}
+            canUpdate={canUpdate && !lead.archived_at}
+          />
           <LeadDetailWorkspace
             lead={lead}
             availableTags={availableTags}
@@ -150,6 +158,8 @@ export default async function LeadDetailPage({ params }: Params) {
           </CardContent>
         </Card>
       </div>
+
+      <RecordCollaboration ctx={ctx} entityType="lead" entityId={lead.id} />
     </div>
   );
 }

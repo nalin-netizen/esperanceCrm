@@ -150,8 +150,9 @@ export class TransferService {
       throw new AppError("INVALID_TRANSFER", "Recipient is already the current handler.", 400);
     }
 
-    // Validate recipient eligibility
-    const recipientRes = await ctx.db
+    // Validate recipient eligibility (cross-team transfers require directory visibility after caller auth)
+    const recipientDb = isSupabaseConfigured() ? createServiceRoleSupabaseClient() : ctx.db;
+    const recipientRes = await recipientDb
       .from("profiles")
       .select("id, full_name, email, role, team_id, employment_status")
       .eq("id", input.toHandlerId)

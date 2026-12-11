@@ -20,6 +20,7 @@ import {
 import type { EntityPriority, TagRecord } from "@ba/types";
 import { AuditService } from "./audit.service";
 import { assertValidUuid, getTeamMemberIds, LIST_LIMIT, type ServiceContext } from "./base";
+import { assertProjectManageable } from "./crm-access";
 import { NotificationService } from "./notification.service";
 import { routes } from "../config/terminology";
 
@@ -86,6 +87,8 @@ export interface WorkItem {
   relatedEntityType: "lead" | "client" | "deal" | "meeting" | null;
   relatedEntityId: string | null;
   relatedRecordLabel: string | null;
+  projectId: string | null;
+  serviceId: string | null;
   completedAt: string | null;
   archivedAt: string | null;
   version: number;
@@ -264,6 +267,8 @@ function mapRow(
     relatedEntityType: relType,
     relatedEntityId: relId,
     relatedRecordLabel: relType && relId ? relatedLabels.get(`${relType}:${relId}`) ?? null : null,
+    projectId: (row.project_id as string | null) ?? null,
+    serviceId: (row.service_id as string | null) ?? null,
     completedAt: (row.completed_at as string | null) ?? null,
     archivedAt: (row.archived_at as string | null) ?? null,
     version: Number(row.version ?? 1),
@@ -453,7 +458,12 @@ export class WorkItemService {
   }
 
   /** All of the signed-in employee's open (non-archived) work items, board order. */
-  static async listMine(ctx: ServiceContext, opts: { q?: string; ownerId?: string } = {}): Promise<WorkItem[]> {
+  /** Hydrates raw work_items rows (names, tags, attachments, labels) for other services. */
+  static async hydrateRows(ctx: ServiceContext, rows: Row[]): Promise<WorkItem[]> {
+    return this.hydrate(ctx, rows);
+  }
+
+  static async listMine(ctx: ServiceContext, opts: { q?: string; ownerId?: string; serviceId?: string; projectId?: string } = {}): Promise<WorkItem[]> {
     assertActiveActor(ctx.actor);
     const ownerId = opts.ownerId && opts.ownerId !== ctx.actor.userId
       ? await this.resolveAuthorizedTargetUserId(ctx, opts.ownerId)
@@ -466,6 +476,13 @@ export class WorkItemService {
       .is("archived_at", null)
       .order("position", { ascending: true })
       .limit(LIST_LIMIT);
+
+    if (opts.projectId) {
+      query = query.eq("project_id", assertValidUuid(opts.projectId, "project"));
+    }
+    if (opts.serviceId) {
+      query = query.eq("service_id", assertValidUuid(opts.serviceId, "service"));
+    }
 
     if (ownerId !== ctx.actor.userId) {
       query = query.eq("is_private", false);
@@ -1370,6 +1387,20 @@ export class WorkItemService {
     throw new AppError("FORBIDDEN", "You can only assign work to employees who report to you.", 403);
   }
 
+  private static async assertActiveAssignee(ctx: ServiceContext, ownerId: string): Promise<{ fullName: string; email: string }> {
+    const target = await ctx.db
+      .from("profiles")
+      .select("id, full_name, email, employment_status")
+      .eq("id", ownerId)
+      .maybeSingle();
+    const row = target.data as Row | null;
+    if (!row) throw new AppError("VALIDATION_ERROR", "Choose an employee to assign this work to.", 400);
+    if (row.employment_status !== "active" && row.employment_status !== "on_notice") {
+      throw new AppError("VALIDATION_ERROR", "You can only assign work to active employees.", 400);
+    }
+    return { fullName: String(row.full_name), email: String(row.email) };
+  }
+
   private static async nextPosition(ctx: ServiceContext, ownerId: string, listKey: WorkItemListKey): Promise<number> {
     const res = await ctx.db
       .from("work_items")
@@ -1387,7 +1418,17 @@ export class WorkItemService {
     const input = parseOrThrow(createWorkItemSchema.safeParse(raw));
     const ownerId = input.ownerId ?? ctx.actor.userId;
     const assigning = ownerId !== ctx.actor.userId;
-    const assignee = assigning ? await this.assertCanAssignTo(ctx, ownerId) : null;
+    // Project work: whoever runs the project may assign it to any active
+    // employee (project teams cross reporting lines); otherwise only reports.
+    const project = input.projectId ? await assertProjectManageable(ctx, input.projectId) : null;
+    if (project && (project.archivedAt || project.status === "completed" || project.status === "cancelled")) {
+      throw new AppError("VALIDATION_ERROR", "This project is closed. Reopen it before adding work.", 400);
+    }
+    const assignee = assigning
+      ? project
+        ? await this.assertActiveAssignee(ctx, ownerId)
+        : await this.assertCanAssignTo(ctx, ownerId)
+      : null;
     const position = await this.nextPosition(ctx, ownerId, input.listKey);
     const reviewer = input.reviewRequired && input.reviewerId
       ? await this.assertValidReviewer(ctx, input.reviewerId, ownerId)
@@ -1421,6 +1462,8 @@ export class WorkItemService {
         checklist: [],
         related_entity_type: input.relatedEntityType ?? null,
         related_entity_id: input.relatedEntityId ?? null,
+        project_id: project ? project.id : null,
+        service_id: input.serviceId ?? null,
         work_type: input.workType ?? "general",
         acceptance_criteria: input.acceptanceCriteria?.trim() ? input.acceptanceCriteria.trim() : null,
         estimated_minutes: input.estimatedMinutes ?? null,

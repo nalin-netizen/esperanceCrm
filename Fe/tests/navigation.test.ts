@@ -48,7 +48,8 @@ describe("Centralized Two-Level Navigation & Seven Role Workspaces", () => {
     const hrefs = flatHrefs("sdr");
     expect(hrefs).toContain("/sdr/dashboard");
     expect(hrefs).toContain("/leads");
-    expect(hrefs).toContain("/clients/register");
+    expect(hrefs).not.toContain("/clients/register");
+    expect(hrefs).not.toContain("/meetings");
     expect(hrefs).toContain("/transfers");
     expect(hrefs).not.toContain("/deals");
     expect(hrefs).not.toContain("/proposals");

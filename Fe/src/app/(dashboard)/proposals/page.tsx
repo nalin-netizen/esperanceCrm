@@ -41,6 +41,8 @@ export default async function ProposalsPage({
       archivedOnly={archivedOnly}
       search={search}
       canManage={canManage}
+      canApprove={ctx.actor.role === "admin" || ctx.actor.role === "ops_manager" || ctx.actor.role === "manager"}
+      canRestore={ctx.actor.role === "admin" || ctx.actor.role === "ops_manager"}
     />
   );
 }

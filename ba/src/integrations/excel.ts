@@ -89,6 +89,7 @@ export interface LeadImportPreviewRow {
     leadSource: string;
     leadStatus: LeadStatus;
     notes: string | null;
+    serviceIds?: string[];
   } | null;
 }
 
@@ -96,6 +97,7 @@ export function validateAndPreviewLeadRows(input: {
   rows: Array<Record<string, string>>;
   columnMapping: Record<string, string>;
   existingFingerprints: Set<string>;
+  activeServices?: Array<{ id: string; code: string; name: string }>;
 }): {
   previewRows: LeadImportPreviewRow[];
   counts: { total: number; valid: number; duplicate: number; failed: number };
@@ -137,6 +139,32 @@ export function validateAndPreviewLeadRows(input: {
       leadStatus = rawStatus;
     } else if (rawStatus) {
       errors.push(`Unsupported lead status "${rawStatus}"`);
+    }
+
+    const rawServices = pick("interested_services") || pick("services");
+    const matchedServiceIds: string[] = [];
+    if (rawServices && input.activeServices) {
+      const lookup = new Map<string, string>();
+      for (const s of input.activeServices) {
+        lookup.set(s.code.trim().toLowerCase(), s.id);
+        lookup.set(s.name.trim().toLowerCase(), s.id);
+      }
+      const tokens = rawServices
+        .split(/[;,|]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const unmatched: string[] = [];
+      for (const tok of tokens) {
+        const hit = lookup.get(tok.toLowerCase());
+        if (hit) {
+          if (!matchedServiceIds.includes(hit)) matchedServiceIds.push(hit);
+        } else {
+          unmatched.push(tok);
+        }
+      }
+      if (unmatched.length > 0) {
+        errors.push(`Unknown or inactive service(s): ${unmatched.join(", ")}`);
+      }
     }
 
     if (errors.length > 0) {
@@ -183,7 +211,8 @@ export function validateAndPreviewLeadRows(input: {
         city: pick("city") || null,
         leadSource: pick("lead_source") || "excel_import",
         leadStatus,
-        notes: pick("notes") || null
+        notes: pick("notes") || null,
+        serviceIds: matchedServiceIds
       }
     });
   });

@@ -21,7 +21,7 @@ function revalidateWorkspace() {
 
 export async function createWorkItemAction(payload: Record<string, unknown>) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.create(ctx, payload);
     revalidateWorkspace();
     return item;
@@ -30,7 +30,7 @@ export async function createWorkItemAction(payload: Record<string, unknown>) {
 
 export async function updateWorkItemAction(itemId: string, payload: Record<string, unknown>) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.update(ctx, itemId, payload);
     revalidateWorkspace();
     return item;
@@ -42,7 +42,7 @@ export async function moveWorkItemAction(
   payload: { expectedVersion: number; listKey: string; position: number; customListId?: string | null }
 ) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.move(ctx, itemId, payload);
     revalidateWorkspace();
     return item;
@@ -57,7 +57,7 @@ export async function reschedulePlannerEntryAction(payload: {
   endTime?: string | null;
 }) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const res = await WorkItemService.reschedulePlannerEntry(ctx, payload);
     revalidateWorkspace();
     revalidatePath("/meetings");
@@ -70,7 +70,7 @@ export async function reschedulePlannerEntryAction(payload: {
 
 export async function updateWorkspacePreferencesAction(payload: Record<string, unknown>) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const prefs = await WorkItemService.updatePreferences(ctx, payload);
     revalidateWorkspace();
     return prefs;
@@ -83,7 +83,7 @@ export async function migrateBoardColumnAction(payload: {
   targetCustomListId?: string | null;
 }) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const moved = await WorkItemService.migrateCustomColumn(
       ctx,
       payload.fromCustomListId,
@@ -97,7 +97,7 @@ export async function migrateBoardColumnAction(payload: {
 
 export async function setWorkItemArchivedAction(itemId: string, archived: boolean) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.setArchived(ctx, itemId, archived);
     revalidateWorkspace();
     return item;
@@ -106,7 +106,7 @@ export async function setWorkItemArchivedAction(itemId: string, archived: boolea
 
 export async function archiveCompletedWorkItemsAction() {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const count = await WorkItemService.archiveCompleted(ctx);
     revalidateWorkspace();
     return count;
@@ -115,7 +115,7 @@ export async function archiveCompletedWorkItemsAction() {
 
 export async function getWorkItemDetailAction(itemId: string) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const [item, activity] = await Promise.all([
       WorkItemService.getVisible(ctx, itemId),
       WorkItemService.listActivity(ctx, itemId)
@@ -126,14 +126,14 @@ export async function getWorkItemDetailAction(itemId: string) {
 
 export async function addWorkItemCommentAction(itemId: string, body: string) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     return WorkItemService.addComment(ctx, itemId, { body });
   });
 }
 
 export async function editWorkItemCommentAction(commentId: string, body: string) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     await WorkItemService.editComment(ctx, commentId, { body });
     return true;
   });
@@ -141,7 +141,7 @@ export async function editWorkItemCommentAction(commentId: string, body: string)
 
 export async function deleteWorkItemCommentAction(commentId: string) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     await WorkItemService.deleteComment(ctx, commentId);
     return true;
   });
@@ -163,7 +163,7 @@ export async function submitWorkForReviewAction(
   payload: { expectedSubmissionVersion: number; note?: string | null; attachmentIds?: string[] }
 ) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.submitForReview(ctx, itemId, payload);
     revalidateReviews();
     return item;
@@ -181,7 +181,7 @@ export async function decideWorkReviewAction(
   }
 ) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     const item = await WorkItemService.decideReview(ctx, itemId, payload);
     revalidateReviews();
     return item;
@@ -190,7 +190,7 @@ export async function decideWorkReviewAction(
 
 export async function getWorkItemSubmissionsAction(itemId: string) {
   return runAction(async () => {
-    const ctx = await requireServiceContext();
+    const ctx = await requireServiceContext({ feature: "work" });
     return WorkItemService.listSubmissions(ctx, itemId);
   });
 }
