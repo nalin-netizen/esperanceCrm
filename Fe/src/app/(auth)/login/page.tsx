@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff } from "lucide-react";
 import { loginSchema } from "@esperance/ba/shared-core";
@@ -118,6 +119,15 @@ export default function LoginPage() {
               </button>
             </div>
           </FormField>
+
+          <div className="-mt-1 text-right">
+            <Link
+              href="/forgot-password"
+              className="text-xs text-secondary-foreground underline-offset-4 hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </div>
 
           <Button type="submit" disabled={loading} className="h-10 w-full text-sm font-medium">
             {loading ? "Signing in..." : "Sign in"}

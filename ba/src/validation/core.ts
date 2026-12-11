@@ -351,6 +351,11 @@ export const loginSchema = z.object({
   password: z.string().min(1, "Password is required.").max(256)
 });
 
+/** "Forgot password" request: only the work email; the reply never says whether it exists. */
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Please enter a valid work email address.").max(254)
+});
+
 export const changePasswordSchema = z
   .object({
     newPassword: strongPasswordField,

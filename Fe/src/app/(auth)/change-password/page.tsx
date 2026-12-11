@@ -16,6 +16,11 @@ export default function ChangePasswordPage() {
   const [fieldErrors, setFieldErrors] = React.useState<{ newPassword?: string; confirmPassword?: string }>({});
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [isReset, setIsReset] = React.useState(false);
+
+  React.useEffect(() => {
+    setIsReset(new URLSearchParams(window.location.search).get("reason") === "reset");
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,8 +69,12 @@ export default function ChangePasswordPage() {
 
   return (
     <AuthFrame
-      title="Set your new password"
-      description="Your administrator assigned a temporary password. Choose a personal password before entering your workspace."
+      title={isReset ? "Choose a new password" : "Set your new password"}
+      description={
+        isReset
+          ? "Your reset link was accepted. Choose a new password to finish signing in."
+          : "Your administrator assigned a temporary password. Choose a personal password before entering your workspace."
+      }
     >
       {errorMsg ? (
         <div
