@@ -73,9 +73,27 @@ async function resolveServiceContext(): Promise<ServiceContext | null> {
   const authClient = await createServerAuthSupabaseClient();
   if (!authClient) return null;
 
-  const { data: sessionData, error: sessionErr } = await authClient.auth.getSession();
+  let sessionData: { session: { access_token?: string } | null } = { session: null };
+  let sessionErr: unknown = null;
+  try {
+    const res = await authClient.auth.getSession();
+    sessionData = res.data;
+    sessionErr = res.error;
+  } catch (err) {
+    sessionErr = err;
+  }
+
   const accessToken = sessionData.session?.access_token;
   if (!accessToken) {
+    const errObj = sessionErr as { code?: string; message?: string } | null;
+    const isStaleRefresh =
+      Boolean(errObj) &&
+      (errObj?.code === "refresh_token_not_found" ||
+        /refresh token not found|invalid refresh token/i.test(String(errObj?.message ?? "")));
+    if (isStaleRefresh) {
+      await authClient.auth.signOut({ scope: "local" }).catch(() => undefined);
+      return null;
+    }
     // An expired token whose refresh failed on the network keeps its cookies;
     // report that as unavailable rather than bouncing the user to /login.
     if (sessionErr && isTransientAuthError(sessionErr)) {
