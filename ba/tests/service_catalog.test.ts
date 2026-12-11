@@ -291,4 +291,25 @@ describe("service pipeline: deals, proposals, projects, workflows & reports", ()
     expect(preview.previewRows[0]?.normalized?.serviceIds).toEqual([web.serviceId]);
     expect(preview.previewRows[1]?.errors[0]).toContain("NonExistent Service XYZ");
   });
+
+  it("syncOnEdit lets Edit Lead add, remove, change primary, and toggle Other cleanly", async () => {
+    const web = await newService("Edit Web");
+    const smm = await newService("Edit SMM");
+    const lead = await LeadService.createLead(ctxFor(SDR), {
+      companyName: `Edit Sync Co ${Date.now()}`,
+      contactName: "Sam",
+      email: `edit-${Date.now()}@example.test`,
+      services: [{ serviceId: web.serviceId, isPrimary: true }]
+    });
+
+    await LeadServiceRequirementService.syncOnEdit(ctxFor(SDR), lead.id, [
+      { serviceId: smm.serviceId, isPrimary: true },
+      { otherDescription: "Video production" }
+    ]);
+
+    const after = await LeadServiceRequirementService.list(ctxFor(SDR), lead.id);
+    expect(after.items.map((i) => i.serviceId).filter(Boolean)).toEqual([smm.serviceId]);
+    expect(after.items.find((i) => i.serviceId === smm.serviceId)?.isPrimary).toBe(true);
+    expect(after.items.some((i) => i.isOther && i.serviceName.includes("Video production"))).toBe(true);
+  });
 });

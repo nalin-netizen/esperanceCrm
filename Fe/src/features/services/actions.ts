@@ -8,7 +8,8 @@ import {
   ProjectService,
   ProposalService,
   ServiceCatalogService,
-  type LeadRequirementStatus
+  type LeadRequirementStatus,
+  type LeadServiceInput
 } from "@esperance/ba";
 import { requireServiceContext } from "@/lib/supabase/server";
 import { runAction } from "@/lib/server-action";
@@ -62,6 +63,25 @@ export async function setLeadRequirementsStatusAction(leadId: string, status: Le
   return runAction(async () => {
     const ctx = await requireServiceContext({ feature: "services" });
     await LeadServiceRequirementService.setRequirementsStatus(ctx, leadId, status);
+    refreshLead(leadId);
+    return { ok: true };
+  });
+}
+
+export async function listLeadServicesAction(leadId: string) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext({ feature: "services" });
+    return LeadServiceRequirementService.list(ctx, leadId);
+  });
+}
+
+export async function syncLeadServicesAction(
+  leadId: string,
+  payload: { items: LeadServiceInput[]; requirementsStatus?: LeadRequirementStatus }
+) {
+  return runAction(async () => {
+    const ctx = await requireServiceContext({ feature: "services" });
+    await LeadServiceRequirementService.syncOnEdit(ctx, leadId, payload.items, payload.requirementsStatus);
     refreshLead(leadId);
     return { ok: true };
   });

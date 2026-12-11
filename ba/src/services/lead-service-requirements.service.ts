@@ -233,6 +233,74 @@ export class LeadServiceRequirementService {
     return (await this.hydrate(ctx, [res.data as Row]))[0]!;
   }
 
+  /** Syncs checked services + "Other" description when editing a lead from a form/drawer. */
+  static async syncOnEdit(
+    ctx: ServiceContext,
+    leadId: string,
+    items: LeadServiceInput[],
+    requirementsStatus?: LeadRequirementStatus
+  ) {
+    await this.assertCanEdit(ctx, leadId);
+    const current = await this.list(ctx, leadId);
+
+    const desiredServiceIds = new Set(
+      items.map((i) => i.serviceId).filter((id): id is string => Boolean(id))
+    );
+    const desiredOther = items.find((i) => !i.serviceId && i.otherDescription?.trim())?.otherDescription?.trim() ?? null;
+
+    // 1. Remove unchecked services (preserving commercial guard inside remove())
+    for (const ex of current.items) {
+      if (ex.serviceId && !desiredServiceIds.has(ex.serviceId)) {
+        await this.remove(ctx, ex.id);
+      } else if (ex.isOther) {
+        const curText = ex.serviceName.replace(/^Other:\s*/i, "").trim();
+        if (!desiredOther || curText.toLowerCase() !== desiredOther.toLowerCase()) {
+          await this.remove(ctx, ex.id);
+        }
+      }
+    }
+
+    // 2. Refresh remaining items and insert newly added ones
+    const afterRemove = (await this.list(ctx, leadId)).items;
+    const existingServiceIds = new Set(afterRemove.map((i) => i.serviceId).filter(Boolean));
+    const hasDesiredOther =
+      Boolean(desiredOther) &&
+      afterRemove.some(
+        (i) => i.isOther && i.serviceName.replace(/^Other:\s*/i, "").trim().toLowerCase() === desiredOther!.toLowerCase()
+      );
+
+    for (const item of items) {
+      if (item.serviceId && !existingServiceIds.has(item.serviceId)) {
+        await this.insertOne(ctx, leadId, { serviceId: item.serviceId, isPrimary: Boolean(item.isPrimary) });
+        existingServiceIds.add(item.serviceId);
+      } else if (!item.serviceId && desiredOther && !hasDesiredOther) {
+        await this.insertOne(ctx, leadId, { otherDescription: desiredOther, isPrimary: Boolean(item.isPrimary) });
+      }
+    }
+
+    // 3. Sync primary choice
+    const primaryTarget = items.find((i) => i.isPrimary) ?? items[0];
+    if (primaryTarget) {
+      const latest = (await this.list(ctx, leadId)).items;
+      const match = primaryTarget.serviceId
+        ? latest.find((i) => i.serviceId === primaryTarget.serviceId)
+        : latest.find((i) => i.isOther);
+      if (match && !match.isPrimary) {
+        await this.update(ctx, match.id, { isPrimary: true });
+      }
+    }
+
+    // 4. Sync requirement confirmation status
+    const finalItems = (await this.list(ctx, leadId)).items;
+    const nextStatus: LeadRequirementStatus =
+      finalItems.length === 0
+        ? "not_confirmed"
+        : current.requirementsStatus === "confirmed" && requirementsStatus !== "not_confirmed"
+          ? "confirmed"
+          : (requirementsStatus ?? "partially_confirmed");
+    await ctx.db.from("leads").update({ service_requirements_status: nextStatus }).eq("id", leadId);
+  }
+
   /** Used by lead creation: adds the chosen services and sets the requirement status. */
   static async attachOnCreate(ctx: ServiceContext, leadId: string, items: LeadServiceInput[], requirementsStatus?: LeadRequirementStatus) {
     if (!items.length && !requirementsStatus) return;
