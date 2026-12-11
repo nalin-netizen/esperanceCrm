@@ -120,3 +120,26 @@ describe("Simplified Admin-Controlled Authentication (EOS V1.1)", () => {
     expect(resolveLocalDevActorFromCookie(`${cookie}tampered`)).toBeNull();
   });
 });
+
+describe("password minimum length (6, changed 2026-12-11)", () => {
+  const ok = (newPassword: string, confirmPassword?: string) =>
+    changePasswordSchema.safeParse({ newPassword, confirmPassword }).success;
+  it("rejects 5 characters and empty, accepts 6 and longer", () => {
+    expect(ok("Ab1cd")).toBe(false);
+    expect(ok("")).toBe(false);
+    expect(ok("Ab1cde")).toBe(true);
+    expect(ok("Ab1cdefghijklmnopqrstuvwxyz-long-passphrase")).toBe(true);
+  });
+  it("keeps the composition rules and rejects a mismatched confirmation", () => {
+    expect(ok("abcdef")).toBe(false);
+    expect(ok("Ab1cde", "Ab1cdX")).toBe(false);
+    expect(ok("Ab1cde", "Ab1cde")).toBe(true);
+  });
+  it("Admin-chosen temporary passwords follow the same rule", () => {
+    const base = { fullName: "Synthetic Person", email: "synthetic@example.test", role: "sales" };
+    const r5 = adminCreateEmployeeSchema.safeParse({ ...base, temporaryPassword: "Ab1cd" });
+    const r6 = adminCreateEmployeeSchema.safeParse({ ...base, temporaryPassword: "Ab1cde" });
+    expect(r5.success ? [] : r5.error.issues.map((i) => i.path.join("."))).toContain("temporaryPassword");
+    expect(r6.success ? [] : r6.error.issues.map((i) => i.path.join("."))).not.toContain("temporaryPassword");
+  });
+});
