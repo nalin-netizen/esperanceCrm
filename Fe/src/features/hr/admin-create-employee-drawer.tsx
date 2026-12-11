@@ -197,12 +197,12 @@ export function AdminCreateEmployeeDrawer({
         </div>
         <FormField
           label="Temporary Password"
-          hint="Leave blank to auto-generate a 14-character temporary password (or enter at least 12 characters with mixed case + number)."
+          hint="Leave blank to auto-generate a 14-character temporary password (or enter at least 6 characters with mixed case + number)."
         >
           <div className="flex gap-2">
             <Input
               type="text"
-              minLength={12}
+              minLength={6}
               placeholder="Auto-generated if blank"
               value={form.temporaryPassword}
               onChange={(e) => setForm({ ...form, temporaryPassword: e.target.value })}

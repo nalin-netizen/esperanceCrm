@@ -66,7 +66,7 @@ describe("Field-Level Validation & Sanitization", () => {
     expect(normalizeAndValidateWebsite("data:text/html,<script>")).toBeNull();
   });
 
-  it("rejects impossible calendar dates and validates GSTIN & 12-char passwords", () => {
+  it("rejects impossible calendar dates and validates GSTIN & 6-char minimum passwords", () => {
     expect(isValidIsoCalendarDate("2026-02-28")).toBe(true);
     expect(isValidIsoCalendarDate("2026-02-30")).toBe(false);
     expect(isValidIsoCalendarDate("2026-13-01")).toBe(false);
@@ -74,7 +74,7 @@ describe("Field-Level Validation & Sanitization", () => {
     expect(isValidIndianGstin("INVALID-GST")).toBe(false);
 
     expect(
-      changePasswordFormSchema.safeParse({ newPassword: "Short123!", confirmPassword: "Short123!" }).success
+      changePasswordFormSchema.safeParse({ newPassword: "Sh12!", confirmPassword: "Sh12!" }).success
     ).toBe(false);
     expect(
       changePasswordFormSchema.safeParse({ newPassword: "StrongPassword123", confirmPassword: "MismatchPassword123" }).success
