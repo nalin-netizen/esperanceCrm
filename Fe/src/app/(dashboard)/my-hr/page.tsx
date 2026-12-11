@@ -8,14 +8,14 @@ import {
   PayrollService,
   UserService
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { MyHrView } from "@/features/hr/my-hr-view";
 
 export const metadata: Metadata = { title: "My HR & Self-Service" };
 export const dynamic = "force-dynamic";
 
 export default async function MyHrPage() {
-  const ctx = await requireServiceContext({ requiredAction: "payslip:read" });
+  const ctx = await requirePageAccess("/my-hr");
   const uid = ctx.actor.userId;
 
   const [

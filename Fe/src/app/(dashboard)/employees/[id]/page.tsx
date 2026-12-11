@@ -27,7 +27,7 @@ import {
   type AppRole,
   type ServiceContext
 } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { StatusBadge } from "@/components/shared/kpi-card";
 import {
   AttendanceStatusBadge,
@@ -61,7 +61,7 @@ type Params = { params: Promise<{ id: string }> };
  * Accepts the employee code ("esp-e-0005") or a legacy UUID link.
  */
 const loadEmployee = cache(async (param: string): Promise<RecordLoad<Record<string, unknown>>> => {
-  const ctx = await requireServiceContext({ requiredAction: "employee:read_directory" });
+  const ctx = await requirePageAccess("/employees/[id]");
   try {
     const ref = await RecordRefService.resolve(ctx, "employee", param);
     if (ref.status === "not_found") return { status: "unavailable" };
@@ -501,9 +501,11 @@ export default async function EmployeeProfilePage({ params }: Params) {
   // Old UUID links and differently-cased codes land on the one canonical URL.
   if (canonical !== `/employees/${id}`) redirect(canonical);
 
-  const ctx = await requireServiceContext({ requiredAction: "employee:read_directory" });
-  const isAdmin = ctx.actor.role === "admin";
-  const isHr = ctx.actor.role === "hr";
+  const ctx = await requirePageAccess("/employees/[id]");
+  // Org-wide HR record access (Admin/HR templates, or a custom role granted org scope).
+  const hasOrgHrAccess = getPermissionScope(ctx.actor, "hr_document:read") === "all";
+  const isAdmin = hasOrgHrAccess;
+  const isHr = hasOrgHrAccess;
   const isSelf = ctx.actor.userId === employeeId;
   const canVerifyDocs = isAdmin || isHr;
   const canManageDocs = isAdmin || isHr || isSelf;

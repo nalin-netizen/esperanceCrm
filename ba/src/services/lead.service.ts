@@ -26,6 +26,7 @@ import {
   updateLeadSchema
 } from "@ba/validation";
 import { AuditService } from "./audit.service";
+import { LeadServiceRequirementService, type LeadServiceInput } from "./lead-service-requirements.service";
 import { assertValidOptionalUuid, assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
 import { NotificationService } from "./notification.service";
 import { TagService } from "./tag.service";
@@ -66,6 +67,8 @@ export class LeadService {
       workflowStatus?: LeadWorkflowStatus;
       priority?: LeadPriority;
       tagId?: string;
+      serviceId?: string;
+      serviceCategoryId?: string;
       interestedOnly?: boolean;
       handlerId?: string;
       source?: string;
@@ -100,6 +103,16 @@ export class LeadService {
         return { items: [], total: 0, page, pageSize, totalPages: 1 };
       }
       tagFilteredLeadIds = taggedIds;
+    }
+
+    if (filters.serviceId || filters.serviceCategoryId) {
+      const ids = await LeadServiceRequirementService.leadIdsFor(ctx, {
+        serviceId: filters.serviceId,
+        categoryId: filters.serviceId ? undefined : filters.serviceCategoryId
+      });
+      if (!ids.length) return { items: [], total: 0, page, pageSize, totalPages: 1 };
+      tagFilteredLeadIds = tagFilteredLeadIds ? tagFilteredLeadIds.filter((id) => ids.includes(id)) : ids;
+      if (!tagFilteredLeadIds.length) return { items: [], total: 0, page, pageSize, totalPages: 1 };
     }
 
     const orderCol = filters.sortBy && LEAD_SORT_COLUMNS.has(filters.sortBy) ? filters.sortBy : "created_at";
@@ -153,8 +166,13 @@ export class LeadService {
         ctx,
         items.map((item) => item.id)
       );
+      const servicesByLead = await LeadServiceRequirementService.tagsForLeads(
+        ctx,
+        items.map((item) => item.id)
+      );
       for (const item of items) {
         item.tags = tagsByLead.get(item.id) ?? [];
+        item.services = servicesByLead.get(item.id) ?? [];
       }
     }
 
@@ -241,13 +259,14 @@ export class LeadService {
       teamId: lead.team_id
     });
 
-    const [clientRes, activitiesRes, meetingsRes, transfersRes, assignmentsRes, tagsByLead] = await Promise.all([
+    const [clientRes, activitiesRes, meetingsRes, transfersRes, assignmentsRes, tagsByLead, serviceRes] = await Promise.all([
       ctx.db.from("clients").select("id, client_code, status, onboarding_status").eq("lead_id", leadId).maybeSingle(),
       ctx.db.from("activities").select("*").eq("lead_id", leadId).order("work_at", { ascending: false }).limit(50),
       ctx.db.from("meetings").select("*").eq("lead_id", leadId).order("scheduled_at", { ascending: false }).limit(25),
       ctx.db.from("client_transfers").select("*").eq("lead_id", leadId).order("requested_at", { ascending: false }),
       ctx.db.from("lead_assignments").select("*").eq("lead_id", leadId).order("created_at", { ascending: false }).limit(30),
-      TagService.getTagsForLeads(ctx, [leadId])
+      TagService.getTagsForLeads(ctx, [leadId]),
+      LeadServiceRequirementService.list(ctx, leadId).catch(() => ({ items: [], requirementsStatus: "not_confirmed" as const }))
     ]);
 
     lead.tags = tagsByLead.get(leadId) ?? [];
@@ -255,6 +274,8 @@ export class LeadService {
     return {
       lead,
       tags: lead.tags,
+      services: serviceRes.items,
+      requirementsStatus: serviceRes.requirementsStatus,
       client: clientRes.data ?? null,
       activities: activitiesRes.data ?? [],
       meetings: meetingsRes.data ?? [],
@@ -358,6 +379,25 @@ export class LeadService {
       entityId: created.id,
       afterData: { lead_code: created.lead_code, company_name: created.company_name, status: created.status }
     });
+
+    if (input.services?.length || input.serviceRequirementsStatus) {
+      try {
+        await LeadServiceRequirementService.attachOnCreate(
+          ctx,
+          created.id,
+          (input.services ?? []) as LeadServiceInput[],
+          input.serviceRequirementsStatus
+        );
+      } catch (err) {
+        // The lead is saved; report the service problem so the user can fix it on the lead page.
+        throw new AppError(
+          "LEAD_SAVED_SERVICES_FAILED",
+          `Lead ${created.lead_code} was saved, but its services were not: ${err instanceof Error ? err.message : "unknown error"}. Add them on the lead page.`,
+          409,
+          { leadId: created.id, leadCode: created.lead_code }
+        );
+      }
+    }
 
     return created;
   }
@@ -669,6 +709,24 @@ export class LeadService {
       teamId: existing.team_id
     });
 
+    if (existing.duplicate_fingerprint) {
+      const dupRes = await ctx.db
+        .from("leads")
+        .select("id, lead_code")
+        .eq("duplicate_fingerprint", existing.duplicate_fingerprint)
+        .is("archived_at", null)
+        .neq("id", leadId)
+        .maybeSingle();
+      if (dupRes.data) {
+        throw new AppError(
+          "DUPLICATE_LEAD",
+          `Cannot restore: an active lead (${dupRes.data.lead_code}) already exists with the same company/contact.`,
+          409,
+          dupRes.data
+        );
+      }
+    }
+
     const res = await ctx.db
       .from("leads")
       .update({ archived_at: null, archived_by: null })
@@ -774,6 +832,24 @@ export class LeadService {
       ownerId: existing.current_handler_id,
       teamId: existing.team_id
     });
+
+    if (existing.duplicate_fingerprint) {
+      const dupRes = await ctx.db
+        .from("leads")
+        .select("id, lead_code")
+        .eq("duplicate_fingerprint", existing.duplicate_fingerprint)
+        .is("archived_at", null)
+        .neq("id", leadId)
+        .maybeSingle();
+      if (dupRes.data) {
+        throw new AppError(
+          "DUPLICATE_LEAD",
+          `Cannot restore: an active lead (${dupRes.data.lead_code}) already exists with the same company/contact.`,
+          409,
+          dupRes.data
+        );
+      }
+    }
 
     const res = await ctx.db
       .from("leads")

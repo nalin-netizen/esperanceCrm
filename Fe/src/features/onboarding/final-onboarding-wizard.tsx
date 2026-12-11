@@ -23,6 +23,8 @@ type Row = Record<string, unknown>;
 export function FinalOnboardingWizard({
   pendingDeals,
   pendingTotal,
+  preselectedDealId,
+  prefilledDealItems = [],
   handoverQueue,
   handoverStatus,
   catalogueServices,
@@ -34,6 +36,8 @@ export function FinalOnboardingWizard({
   pendingDeals: Row[];
   /** Exact number of won deals awaiting activation. */
   pendingTotal: number;
+  preselectedDealId?: string;
+  prefilledDealItems?: Row[];
   /** One database page of clients in the selected handover status. */
   handoverQueue: { items: Row[]; total: number; page: number; pageSize: number };
   handoverStatus: "awaiting_handover" | "completed";
@@ -46,14 +50,34 @@ export function FinalOnboardingWizard({
   const wonDeals = pendingDeals;
   const listState = useListQueryState();
 
+  const initialDealId =
+    preselectedDealId && wonDeals.some((d) => String(d.id) === preselectedDealId)
+      ? preselectedDealId
+      : String(pendingActivation[0]?.id || wonDeals[0]?.id || "");
+  const initialDeal = wonDeals.find((d) => String(d.id) === initialDealId);
+  const initialPricePaise =
+    prefilledDealItems.length > 0
+      ? prefilledDealItems.reduce((sum, item) => sum + Number(item.total_price_paise ?? 0), 0)
+      : Number(initialDeal?.value_paise ?? 0);
+
   const router = useRouter();
   const [step, setStep] = React.useState<1 | 2 | 3 | 4>(1);
-  const [selectedDealId, setSelectedDealId] = React.useState(String(pendingActivation[0]?.id || wonDeals[0]?.id || ""));
+  const [selectedDealId, setSelectedDealId] = React.useState(initialDealId);
   const [gstin, setGstin] = React.useState("");
   const [billingAddress, setBillingAddress] = React.useState("");
-  const [selectedServiceId, setSelectedServiceId] = React.useState(String(catalogueServices[0]?.id || ""));
-  const [customScope, setCustomScope] = React.useState("");
-  const [negotiatedInr, setNegotiatedInr] = React.useState("450000");
+  const [selectedServiceId, setSelectedServiceId] = React.useState(
+    prefilledDealItems[0]?.service_id
+      ? String(prefilledDealItems[0].service_id)
+      : String(catalogueServices[0]?.id || "")
+  );
+  const [customScope, setCustomScope] = React.useState(
+    prefilledDealItems
+      .map((it) => `${String(it.service_name ?? "Service")}${it.deliverables_summary ? `: ${String(it.deliverables_summary)}` : ""}`)
+      .join("\n")
+  );
+  const [negotiatedInr, setNegotiatedInr] = React.useState(
+    initialPricePaise > 0 ? String(Math.round(initialPricePaise / 100)) : "0"
+  );
   const [termsId, setTermsId] = React.useState(String(termsTemplates[0]?.id || ""));
   const [acceptedByName, setAcceptedByName] = React.useState("");
   const [acceptedByEmail, setAcceptedByEmail] = React.useState("");
@@ -80,15 +104,24 @@ export function FinalOnboardingWizard({
       dealId: String(selectedDeal.id),
       gstin: gstin || null,
       billingAddress,
-      services: [
-        {
-          serviceId: selectedService ? String(selectedService.id) : null,
-          serviceName: selectedService ? String(selectedService.name) : "Custom Engagement",
-          isCustom: selectedService ? !Boolean(selectedService.is_standard) : true,
-          customScope: customScope || null,
-          negotiatedPricePaise: Math.round(priceInr * 100)
-        }
-      ],
+      services:
+        prefilledDealItems.length > 0 && selectedDealId === preselectedDealId
+          ? prefilledDealItems.map((it) => ({
+              serviceId: it.service_id ? String(it.service_id) : null,
+              serviceName: String(it.service_name ?? "Custom Service"),
+              isCustom: !Boolean(it.service_id),
+              customScope: (it.deliverables_summary as string | null) ?? (customScope || null),
+              negotiatedPricePaise: Math.max(0, Number(it.total_price_paise ?? 0))
+            }))
+          : [
+              {
+                serviceId: selectedService ? String(selectedService.id) : null,
+                serviceName: selectedService ? String(selectedService.name) : "Custom Engagement",
+                isCustom: selectedService ? !Boolean(selectedService.is_standard) : true,
+                customScope: customScope || null,
+                negotiatedPricePaise: Math.round(priceInr * 100)
+              }
+            ],
       termsTemplateId: selectedTerms ? String(selectedTerms.id) : null,
       termsVersion: selectedTerms ? String(selectedTerms.version) : "v1.1",
       acceptanceMethod: "signed_pdf",

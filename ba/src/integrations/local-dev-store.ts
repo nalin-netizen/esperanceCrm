@@ -586,6 +586,10 @@ const devTables: Record<string, Row[]> = (devGlobals.__eosDevTables ??= {
   leave_requests: [],
   attendance_corrections: [],
   employee_status_state: [],
+  service_workflow_templates: [],
+  deal_service_items: [],
+  proposal_service_items: [],
+  project_services: [],
   departments: [
     { id: "d1000000-0000-4000-8000-000000000001", name: "Executive & Administration", code: "EXEC", is_active: true },
     { id: "d1000000-0000-4000-8000-000000000002", name: "Sales & Business Development", code: "SALES", is_active: true },
@@ -787,7 +791,225 @@ export function resolveLocalDevActorFromCookie(cookieVal: string | undefined): A
   };
 }
 
-export function createLocalDevSupabaseShim(): SupabaseClient {
+
+/** Mirror of trg_work_items_review_guard (migrations 0031 + 0032) for direct writes. */
+function devWorkReviewGuard(next: Row, prev: Row | null, actorId: string | null = null): { message: string; code: string } | null {
+  if (!prev) {
+    next.review_required = Boolean(next.review_required);
+    next.review_status = next.review_required ? "pending_submission" : "not_required";
+    next.submission_version = 0;
+    next.approved_by = null;
+    next.approved_at = null;
+    if (next.review_required && next.list_key === "done") {
+      return { message: "Work that needs review cannot be created as done.", code: "23514" };
+    }
+    if (next.review_required && next.reviewer_id && next.reviewer_id === next.owner_id) {
+      return { message: "The reviewer can't be the person doing the work.", code: "23514" };
+    }
+    return null;
+  }
+  for (const col of ["review_status", "submission_version", "approved_by", "approved_at"]) {
+    if ((next[col] ?? null) !== (prev[col] ?? null)) {
+      return { message: "Review status can only change through submit / review actions.", code: "42501" };
+    }
+  }
+  if (actorId) {
+    const actor = (devTables.profiles ?? []).find((p) => p.id === actorId);
+    const settingsChanged =
+      Boolean(next.review_required) !== Boolean(prev.review_required) || (next.reviewer_id ?? null) !== (prev.reviewer_id ?? null);
+    if (settingsChanged && actorId !== prev.created_by && actor?.role !== "admin") {
+      return { message: "Only the person who assigned this work can change its review settings.", code: "42501" };
+    }
+    if (prev.review_required && prev.review_status === "submitted") {
+      const frozen = ["reviewer_id", "title", "description", "checklist", "attachment_ids", "acceptance_criteria", "list_key", "archived_at"];
+      if (frozen.some((k) => JSON.stringify(next[k] ?? null) !== JSON.stringify(prev[k] ?? null))) {
+        return { message: "This work is waiting for review and can't be changed until the reviewer decides.", code: "23514" };
+      }
+    }
+  }
+  if (next.review_required && next.reviewer_id && next.reviewer_id === next.owner_id) {
+    return { message: "The reviewer can't be the person doing the work.", code: "23514" };
+  }
+  if (Boolean(next.review_required) !== Boolean(prev.review_required)) {
+    if (Number(prev.submission_version ?? 0) > 0) {
+      return { message: "Review requirement cannot change after work was submitted.", code: "23514" };
+    }
+    next.review_status = next.review_required ? "pending_submission" : "not_required";
+  }
+  if (next.review_required && next.list_key === "done" && next.review_status !== "approved") {
+    return { message: "This work needs reviewer approval before it can be marked done.", code: "23514" };
+  }
+  if (next.review_required && prev.review_status === "approved" && next.list_key !== "done") {
+    next.review_status = "pending_submission";
+    next.approved_by = null;
+    next.approved_at = null;
+  }
+  return null;
+}
+
+type DevRpcResult = { data: unknown; error: { message: string; code: string } | null };
+
+function devRpcError(message: string, code: string): DevRpcResult {
+  return { data: null, error: { message, code } };
+}
+
+/** In-memory mirror of the 0031 review functions (same checks, same error codes). */
+function devWorkReviewRpc(fnName: string, params: Record<string, unknown>, actorId: string | null): DevRpcResult {
+  const actor = actorId ? (devTables.profiles ?? []).find((p) => p.id === actorId) : undefined;
+  if (!actor || (actor.employment_status !== "active" && actor.employment_status !== "on_notice")) {
+    return devRpcError("Your account is not active.", "42501");
+  }
+  const item = (devTables.work_items ?? []).find((w) => w.id === params.p_work_item_id);
+  if (!item || item.archived_at) return devRpcError("Work item not found.", "P0002");
+  const subs = (devTables.work_item_submissions ??= []);
+  const now = nowIso();
+  const notify = (recipient: unknown, eventType: string, title: string, message: string) =>
+    (devTables.notifications ??= []).push({
+      id: crypto.randomUUID(),
+      recipient_id: recipient,
+      category: "reviews",
+      event_type: eventType,
+      title,
+      message,
+      entity_type: "work_item",
+      entity_id: item.id,
+      action_url: `/board?item=${String(item.id)}`,
+      is_read: false,
+      read_at: null,
+      created_at: now
+    });
+  const activity = (body: string) =>
+    (devTables.work_item_activity ??= []).push({
+      id: crypto.randomUUID(),
+      work_item_id: item.id,
+      author_id: actorId,
+      kind: "event",
+      body,
+      edited_at: null,
+      created_at: now
+    });
+  const version = Number(item.submission_version ?? 0);
+
+  if (fnName === "work_item_submit_for_review") {
+    if (item.owner_id !== actorId) return devRpcError("Only the assigned employee can submit this work.", "42501");
+    if (!item.review_required) return devRpcError("This work does not need review; mark it done instead.", "23514");
+    if (version !== Number(params.p_expected_version)) {
+      return devRpcError("This work changed since you opened it. Reload and try again.", "40001");
+    }
+    if (item.review_status !== "pending_submission" && item.review_status !== "changes_requested") {
+      return devRpcError(`This work is already ${String(item.review_status).replace(/_/g, " ")} and cannot be submitted now.`, "23514");
+    }
+    const open = (Array.isArray(item.checklist) ? (item.checklist as Array<{ done?: boolean }>) : []).filter((c) => !c.done).length;
+    if (open > 0) return devRpcError(`Complete all ${open} open checklist item(s) before submitting.`, "23514");
+    const files = Array.isArray(params.p_attachment_ids) ? (params.p_attachment_ids as unknown[]).map(String) : [];
+    if (files.some((f) => !(devTables.files ?? []).some((x) => x.id === f && x.owner_id === actorId))) {
+      return devRpcError("You can only attach files you uploaded.", "42501");
+    }
+    const sub = {
+      id: crypto.randomUUID(),
+      work_item_id: item.id,
+      version: version + 1,
+      submitted_by: actorId,
+      note: typeof params.p_note === "string" && params.p_note.trim() ? params.p_note.trim() : null,
+      attachment_ids: Array.isArray(params.p_attachment_ids) ? params.p_attachment_ids : [],
+      submitted_at: now,
+      decision: "pending",
+      decided_by: null,
+      decided_at: null,
+      feedback: null,
+      rating: null,
+      revision_due_date: null
+    };
+    subs.push(sub);
+    Object.assign(item, {
+      review_status: "submitted",
+      submission_version: sub.version,
+      list_key: "waiting",
+      version: Number(item.version ?? 1) + 1,
+      updated_at: now
+    });
+    activity(`Submitted version ${sub.version} for review`);
+    notify(item.reviewer_id, "work.submitted", "Work submitted for review", `"${String(item.title)}" (version ${sub.version}) is waiting for your review.`);
+    (devTables.audit_log ??= []).push({
+      id: crypto.randomUUID(),
+      actor_id: actorId,
+      actor_role: actor.role,
+      action: "work.review_submitted",
+      entity_type: "work_item",
+      entity_id: item.id,
+      reason: sub.note,
+      before_data: null,
+      after_data: { version: sub.version, attachments: files.length },
+      ip_address: null,
+      user_agent: null,
+      created_at: now
+    });
+    return { data: sub, error: null };
+  }
+
+  const decision = String(params.p_decision ?? "");
+  if (!["approved", "changes_requested", "rejected"].includes(decision)) return devRpcError("Unknown review decision.", "22023");
+  if (item.reviewer_id !== actorId && actor.role !== "admin") {
+    return devRpcError("Only the assigned reviewer or an Admin can review this work.", "42501");
+  }
+  if (item.owner_id === actorId) return devRpcError("You cannot review your own submission.", "42501");
+  const p = Number(params.p_version);
+  const sub = subs.find((x) => x.work_item_id === item.id && Number(x.version) === p);
+  if (!sub) return devRpcError(`Submission version ${p} not found.`, "P0002");
+  if (sub.decision !== "pending" || version !== p || item.review_status !== "submitted") {
+    return devRpcError(`This submission was already reviewed (${String(sub.decision).replace(/_/g, " ")}).`, "40001");
+  }
+  const feedback = typeof params.p_feedback === "string" && params.p_feedback.trim() ? params.p_feedback.trim() : null;
+  if (decision !== "approved" && (!feedback || feedback.length < 10)) {
+    return devRpcError("Explain what needs to change (at least 10 characters).", "23514");
+  }
+  const revisionDue = decision === "changes_requested" ? ((params.p_revision_due_date as string | null) ?? null) : null;
+  Object.assign(sub, {
+    decision,
+    decided_by: actorId,
+    decided_at: now,
+    feedback,
+    rating: params.p_rating ?? null,
+    revision_due_date: revisionDue
+  });
+  Object.assign(item, {
+    review_status: decision,
+    list_key: decision === "approved" ? "done" : decision === "changes_requested" ? "in_progress" : "blocked",
+    completed_at: decision === "approved" ? now : null,
+    approved_by: decision === "approved" ? actorId : null,
+    approved_at: decision === "approved" ? now : null,
+    due_date: revisionDue ?? item.due_date,
+    version: Number(item.version ?? 1) + 1,
+    updated_at: now
+  });
+  const verb = decision === "approved" ? "Approved" : decision === "changes_requested" ? "Requested changes on" : "Rejected";
+  activity(`${verb} version ${p}${feedback ? `: ${feedback.slice(0, 500)}` : ""}`);
+  notify(
+    item.owner_id,
+    `work.${decision}`,
+    decision === "approved" ? "Work approved" : decision === "changes_requested" ? "Changes requested" : "Work rejected",
+    `"${String(item.title)}" version ${p}: ${decision.replace(/_/g, " ")}`
+  );
+  (devTables.audit_log ??= []).push({
+    id: crypto.randomUUID(),
+    actor_id: actorId,
+    actor_role: actor.role,
+    action: `work.review_${decision}`,
+    entity_type: "work_item",
+    entity_id: item.id,
+    reason: feedback,
+    before_data: null,
+    after_data: { version: p, rating: params.p_rating ?? null },
+    created_at: now
+  });
+  return { data: sub, error: null };
+}
+
+/**
+ * `actorId` stands in for auth.uid() in RPCs that read it server-side
+ * (the work review functions from migration 0031).
+ */
+export function createLocalDevSupabaseShim(actorId: string | null = null): SupabaseClient {
   assertDevModeAllowed();
 
   const makeQueryBuilder = (tableName: string) => {
@@ -881,9 +1103,13 @@ export function createLocalDevSupabaseShim(): SupabaseClient {
           if (tableName === "deals" && !rec.deal_code) {
             rec.deal_code = `ESP-D-${String(rows.length + 1).padStart(6, "0")}`;
           }
+          if (tableName === "projects" && !rec.project_code) {
+            rec.project_code = `ESP-P-${String(rows.length + 1).padStart(6, "0")}`;
+          }
           if (tableName === "profiles" && !rec.employee_code) {
             rec.employee_code = `ESP-E-${String(rows.length + 1).padStart(4, "0")}`;
           }
+          if (tableName === "work_items") devWorkReviewGuard(rec, null);
           rows.push(rec);
           return rec;
         });
@@ -894,6 +1120,13 @@ export function createLocalDevSupabaseShim(): SupabaseClient {
       if (mode === "update") {
         const matched = rows.filter((r) => filters.every((fn) => fn(r)));
         for (const row of matched) {
+          if (tableName === "work_items") {
+            const next = { ...row, ...(mutationPayload as Row) };
+            const guardError = devWorkReviewGuard(next, row, actorId);
+            if (guardError) return { data: null, error: guardError, count: 0 };
+            Object.assign(row, next, { updated_at: nowIso() });
+            continue;
+          }
           Object.assign(row, mutationPayload as Row, { updated_at: nowIso() });
         }
         const data = wantSingle !== "none" ? (matched[0] ?? null) : matched;
@@ -1135,6 +1368,9 @@ export function createLocalDevSupabaseShim(): SupabaseClient {
     rpc: async (fnName: string, params: Record<string, unknown> = {}) => {
       if (fnName === "rpc_revoke_user_sessions") {
         return { data: 1, error: null };
+      }
+      if (fnName === "work_item_submit_for_review" || fnName === "work_item_review_decide") {
+        return devWorkReviewRpc(fnName, params, actorId);
       }
       if (fnName === "rpc_accept_client_transfer") {
         const transferId = String(params.p_transfer_id || "");

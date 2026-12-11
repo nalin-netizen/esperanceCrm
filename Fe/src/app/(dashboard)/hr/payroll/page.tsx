@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, PayrollService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrPayrollView } from "@/features/hr/hr-payroll-view";
 
 export const metadata: Metadata = { title: "Payroll & Compensation" };
@@ -11,10 +11,7 @@ export default async function HrPayrollPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({
-    requiredAction: "payroll:read",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/payroll");
 
   const params = await searchParams;
   const requestedPeriodId = typeof params.periodId === "string" ? params.periodId : null;

@@ -5,7 +5,7 @@ import { handleApiError, requireApiContext } from "@/lib/api-helpers";
 const MAX_BYTES = 15 * 1024 * 1024;
 
 export async function POST(req: NextRequest) {
-  const { ctx, errorResponse } = await requireApiContext();
+  const { ctx, errorResponse } = await requireApiContext({ feature: "work" });
   if (errorResponse || !ctx) return errorResponse;
 
   try {

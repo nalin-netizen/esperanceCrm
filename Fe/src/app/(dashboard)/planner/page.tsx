@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { TagService, WorkItemService, isValidIsoCalendarDate, toIstDateString } from "@esperance/ba";
 import { PageHeader } from "@/components/shared/kpi-card";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam } from "@/lib/list-params";
 import { getAuthorizedPlannerCategories } from "@/features/workspace/calendar-shared";
 import { PlannerView, type PlannerMode } from "@/features/workspace/planner-view";
@@ -18,7 +18,7 @@ export default async function PlannerPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext();
+  const ctx = await requirePageAccess("/planner");
   const params = await searchParams;
   const todayIst = toIstDateString();
   const rawDate = firstParam(params.date);

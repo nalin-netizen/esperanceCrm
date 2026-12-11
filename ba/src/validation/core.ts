@@ -633,6 +633,34 @@ export const PLANNER_CATEGORIES = [
 ] as const;
 export type PlannerCategory = (typeof PLANNER_CATEGORIES)[number];
 
+const workTypeField = z
+  .string()
+  .trim()
+  .regex(/^[a-z][a-z0-9_]{1,39}$/, "Work type must be lowercase letters, digits or underscores.");
+const acceptanceCriteriaField = z
+  .string()
+  .trim()
+  .max(4000, "Acceptance criteria must be 4,000 characters or fewer.")
+  .optional()
+  .nullable();
+const estimatedMinutesField = z.number().int().min(1).max(100000).optional().nullable();
+
+/** Registered work types. Stored as stable identifiers; labels are display-only. */
+export const WORK_TYPES = [
+  "general",
+  "creative",
+  "development",
+  "bug_fix",
+  "sales_activity",
+  "lead_follow_up",
+  "client_work",
+  "operations",
+  "hr_activity",
+  "technical_support",
+  "improvement_action"
+] as const;
+export type WorkType = (typeof WORK_TYPES)[number];
+
 export const createWorkItemSchema = z
   .object({
     title: workItemTitleField,
@@ -652,8 +680,17 @@ export const createWorkItemSchema = z
     isPrivate: z.boolean().default(false),
     ownerId: uuidSchema.optional().nullable(),
     relatedEntityType: z.enum(["lead", "client", "deal", "meeting"]).optional().nullable(),
-    relatedEntityId: uuidSchema.optional().nullable()
+    relatedEntityId: uuidSchema.optional().nullable(),
+    projectId: uuidSchema.optional().nullable(),
+    serviceId: uuidSchema.optional().nullable(),
+    workType: workTypeField.optional(),
+    acceptanceCriteria: acceptanceCriteriaField,
+    estimatedMinutes: estimatedMinutesField,
+    reviewRequired: z.boolean().default(false),
+    reviewerId: uuidSchema.optional().nullable()
   })
+  .refine((v) => !v.reviewRequired || Boolean(v.reviewerId), { message: "Choose who will review this work.", path: ["reviewerId"] })
+  .refine((v) => !(v.reviewRequired && v.listKey === "done"), { message: "Work that needs review can't start as completed.", path: ["listKey"] })
   .refine((v) => !v.dueTime || Boolean(v.dueDate || v.startDate), { message: "Pick a date before choosing a time.", path: ["dueTime"] })
   .refine((v) => !v.endTime || Boolean(v.dueTime), { message: "Select a start time before setting an end time.", path: ["endTime"] })
   .refine((v) => !v.dueTime || !v.endTime || v.endTime >= v.dueTime, {
@@ -687,7 +724,12 @@ export const updateWorkItemSchema = z
     tagIds: z.array(uuidSchema).max(12).optional(),
     attachmentIds: z.array(uuidSchema).max(20).optional(),
     isPrivate: z.boolean().optional(),
-    checklist: z.array(workItemChecklistItemSchema).max(50, "A checklist can have at most 50 items.").optional()
+    checklist: z.array(workItemChecklistItemSchema).max(50, "A checklist can have at most 50 items.").optional(),
+    workType: workTypeField.optional(),
+    acceptanceCriteria: acceptanceCriteriaField,
+    estimatedMinutes: estimatedMinutesField,
+    reviewRequired: z.boolean().optional(),
+    reviewerId: uuidSchema.optional().nullable()
   })
   .refine((v) => v.dueTime === undefined || !v.dueTime || v.dueDate !== null, {
     message: "Pick a date before choosing a time.",
@@ -974,3 +1016,24 @@ export const reportPerformanceBlockerSchema = z.object({
 export const reviewPerformanceBlockerSchema = z.object({
   status: z.enum(["verified", "resolved", "dismissed"])
 });
+
+export const submitWorkForReviewSchema = z.object({
+  expectedSubmissionVersion: z.number().int().min(0),
+  note: z.string().trim().max(4000, "Note must be 4,000 characters or fewer.").optional().nullable(),
+  attachmentIds: z.array(uuidSchema).max(20).optional()
+});
+export type SubmitWorkForReviewInput = z.infer<typeof submitWorkForReviewSchema>;
+
+export const workReviewDecisionSchema = z
+  .object({
+    version: z.number().int().min(1),
+    decision: z.enum(["approved", "changes_requested", "rejected"]),
+    feedback: z.string().trim().max(4000, "Feedback must be 4,000 characters or fewer.").optional().nullable(),
+    rating: z.number().int().min(1).max(5).optional().nullable(),
+    revisionDueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date.").optional().nullable()
+  })
+  .refine((v) => v.decision === "approved" || (v.feedback ?? "").trim().length >= 10, {
+    message: "Explain what needs to change (at least 10 characters).",
+    path: ["feedback"]
+  });
+export type WorkReviewDecisionInput = z.infer<typeof workReviewDecisionSchema>;

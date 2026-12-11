@@ -1,5 +1,5 @@
 import { createServiceRoleSupabaseClient } from "@ba/integrations";
-import { PerformanceService, type ServiceContext } from "@ba/services";
+import { PerformanceService, ReminderService, type ServiceContext } from "@ba/services";
 import { toIstDateString } from "@ba/utils";
 
 /**
@@ -30,12 +30,19 @@ export type ScheduledJobName =
   | "daily_kpi_snapshot_11pm"
   | "monthly_kpi_rollover"
   | "weekly_kpi_digest"
-  | "attendance_end_of_day_finalize";
+  | "attendance_end_of_day_finalize"
+  | "reminders_due_dispatch";
+
+/** Jobs that run many times a day: their idempotency key is per run slot, not per day. */
+const FREQUENT_JOBS: ReadonlySet<ScheduledJobName> = new Set(["reminders_due_dispatch"]);
 
 export async function runScheduledJob(jobName: ScheduledJobName) {
   const db = createServiceRoleSupabaseClient();
   const todayIst = toIstDateString();
-  const runKey = `${jobName}:${todayIst}`;
+  // Frequent jobs key on a 5-minute slot; each item is also de-duplicated individually.
+  const runKey = FREQUENT_JOBS.has(jobName)
+    ? `${jobName}:${new Date(Math.floor(Date.now() / 300_000) * 300_000).toISOString()}`
+    : `${jobName}:${todayIst}`;
 
   // Idempotency guard against duplicate execution
   const existing = await db
@@ -115,6 +122,8 @@ export async function runScheduledJob(jobName: ScheduledJobName) {
       // Single source of truth: the centralized performance engine (configured,
       // effective-dated targets; leave/holiday-adjusted pace). No hardcoded targets.
       recordsProcessed = await PerformanceService.persistSnapshots(systemContext(db));
+    } else if (jobName === "reminders_due_dispatch") {
+      recordsProcessed = await ReminderService.dispatchDue(systemContext(db));
     } else if (jobName === "performance_notifications_daily") {
       recordsProcessed = await PerformanceService.runNotifications(systemContext(db));
     } else if (jobName === "attendance_end_of_day_finalize") {

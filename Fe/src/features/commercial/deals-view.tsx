@@ -10,6 +10,7 @@ import {
   formatDate,
   formatInrFromPaise,
   resolveSemanticStatus,
+  routes,
   updateDealSchema,
   type DealStage,
   type EntityPriority
@@ -59,7 +60,9 @@ export function DealsView({
   archivedOnly = false,
   search,
   canWrite,
-  canRestore = false
+  canRestore = false,
+  preselectedClient = null,
+  openCreateOnLoad = false
 }: {
   view: "kanban" | "table";
   board: DealBoardColumn[] | null;
@@ -69,19 +72,21 @@ export function DealsView({
   search: string;
   canWrite: boolean;
   canRestore?: boolean;
+  preselectedClient?: SearchSelectOption | null;
+  openCreateOnLoad?: boolean;
 }) {
   const listState = useListQueryState();
   const viewMode = view;
   const setViewMode = (mode: "kanban" | "table") =>
     listState.update(mode === "table" ? { view: "table" } : { view: null, stage: null, archived: null, q: null });
-  const [drawerOpen, setDrawerOpen] = React.useState(false);
+  const [drawerOpen, setDrawerOpen] = React.useState(Boolean(openCreateOnLoad && canWrite));
   const [editingDeal, setEditingDeal] = React.useState<DealRow | null>(null);
   const [archiveTarget, setArchiveTarget] = React.useState<{ id: string; title: string } | null>(null);
   const [restoreTarget, setRestoreTarget] = React.useState<{ id: string; title: string } | null>(null);
   const [pendingWin, setPendingWin] = React.useState<{ dealId: string; title: string } | null>(null);
   const [pendingLost, setPendingLost] = React.useState<{ dealId: string; title: string } | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [clientOption, setClientOption] = React.useState<SearchSelectOption | null>(null);
+  const [clientOption, setClientOption] = React.useState<SearchSelectOption | null>(preselectedClient);
   const [form, setForm] = React.useState({
     title: "",
     valueInr: "250000",
@@ -260,7 +265,14 @@ export function DealsView({
     {
       accessorKey: "deal_code",
       header: "Deal ID",
-      cell: ({ row }) => <span className="font-mono text-xs">{String(row.original.deal_code)}</span>
+      cell: ({ row }) => (
+        <Link
+          href={routes.deal({ id: String(row.original.id), code: String(row.original.deal_code ?? "") })}
+          className="font-mono text-xs text-primary hover:underline"
+        >
+          {String(row.original.deal_code)}
+        </Link>
+      )
     },
     {
       accessorKey: "title",
@@ -269,7 +281,12 @@ export function DealsView({
         const c = row.original.client as { company_name?: string } | null;
         return (
           <div>
-            <p className="font-medium">{String(row.original.title)}</p>
+            <Link
+              href={routes.deal({ id: String(row.original.id), code: String(row.original.deal_code ?? "") })}
+              className="font-medium text-foreground hover:text-primary"
+            >
+              {String(row.original.title)}
+            </Link>
             {c?.company_name ? <p className="text-xs text-muted-foreground">{c.company_name}</p> : null}
           </div>
         );
@@ -416,7 +433,12 @@ export function DealsView({
                       <Card key={String(d.id)} className={`border-l-4 ${borderTone} bg-card`}>
                         <CardContent className="space-y-2 p-3 text-xs">
                           <div className="flex items-start justify-between gap-2">
-                            <p className="font-semibold text-foreground">{String(d.title)}</p>
+                            <Link
+                              href={routes.deal({ id: String(d.id), code: String(d.deal_code ?? "") })}
+                              className="font-semibold text-foreground hover:text-primary"
+                            >
+                              {String(d.title)}
+                            </Link>
                             <PriorityBadge priority={String(d.priority ?? "medium")} />
                           </div>
                           <p className="text-xs text-secondary-foreground">

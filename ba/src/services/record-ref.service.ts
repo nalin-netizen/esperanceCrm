@@ -17,6 +17,7 @@ export type ResolvedRecordParam =
 const CODE_SOURCES: Record<RecordKind, Array<{ table: string; idColumn: string; codeColumn: string }>> = {
   employee: [{ table: "profiles", idColumn: "id", codeColumn: "employee_code" }],
   lead: [{ table: "leads", idColumn: "id", codeColumn: "lead_code" }],
+  deal: [{ table: "deals", idColumn: "id", codeColumn: "deal_code" }],
   client: [
     { table: "clients", idColumn: "id", codeColumn: "client_code" },
     // Employees with attribution-only access cannot read the clients table but

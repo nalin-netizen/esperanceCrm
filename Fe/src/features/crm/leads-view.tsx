@@ -42,7 +42,7 @@ import {
   TagList
 } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
-import { Button, Card, CardContent, ConfirmDialog, Drawer, SelectNative, Textarea } from "@/components/ui/primitives";
+import { Badge, Button, Card, CardContent, ConfirmDialog, Drawer, SelectNative, Textarea } from "@/components/ui/primitives";
 import { ButtonLink } from "@/components/ui/button-link";
 import {
   archiveLeadAction,
@@ -98,6 +98,10 @@ export function LeadsView({
   priorityFilter,
   tagFilter,
   sourceFilter,
+  serviceFilter = "all",
+  serviceCategoryFilter = "all",
+  serviceCategories = [],
+  serviceOptions = [],
   archivedOnly,
   sortBy,
   sortOrder,
@@ -122,6 +126,10 @@ export function LeadsView({
   priorityFilter: string;
   tagFilter: string;
   sourceFilter: string;
+  serviceFilter?: string;
+  serviceCategoryFilter?: string;
+  serviceCategories?: Array<{ id: string; name: string }>;
+  serviceOptions?: Array<{ id: string; code: string; name: string; categoryId: string }>;
   archivedOnly: boolean;
   sortBy: string;
   sortOrder: string;
@@ -327,6 +335,27 @@ export function LeadsView({
       )
     },
     {
+      id: "services",
+      header: "Services",
+      cell: ({ row }) => {
+        const svcs = row.original.services ?? [];
+        if (!svcs.length) {
+          return (
+            <span className="text-xs text-muted-foreground">
+              {row.original.requirements_status === "not_confirmed" ? "Not confirmed" : "—"}
+            </span>
+          );
+        }
+        const first = svcs[0]!;
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            <Badge tone={first.isPrimary ? "info" : "neutral"}>{first.name}</Badge>
+            {svcs.length > 1 ? <Badge tone="neutral">+{svcs.length - 1} more</Badge> : null}
+          </div>
+        );
+      }
+    },
+    {
       accessorKey: "lead_source",
       header: "Source",
       cell: ({ row }) => <SourceBadge source={row.original.lead_source} />
@@ -435,6 +464,8 @@ export function LeadsView({
     priorityFilter !== "all" ||
     tagFilter !== "all" ||
     sourceFilter !== "all" ||
+    serviceFilter !== "all" ||
+    serviceCategoryFilter !== "all" ||
     archivedOnly ||
     search !== "" ||
     sortBy !== "created_at" ||
@@ -681,6 +712,34 @@ export function LeadsView({
                   <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
                 ))}
               </SelectNative>
+              {serviceCategories.length > 0 ? (
+                <SelectNative
+                  aria-label="Filter by service category"
+                  value={serviceCategoryFilter}
+                  onChange={(e) => listState.update({ scat: e.target.value, service: null })}
+                  className="w-40"
+                >
+                  <option value="all">All categories</option>
+                  {serviceCategories.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </SelectNative>
+              ) : null}
+              {serviceOptions.length > 0 ? (
+                <SelectNative
+                  aria-label="Filter by service"
+                  value={serviceFilter}
+                  onChange={(e) => listState.update({ service: e.target.value })}
+                  className="w-44"
+                >
+                  <option value="all">All services</option>
+                  {serviceOptions
+                    .filter((s) => serviceCategoryFilter === "all" || s.categoryId === serviceCategoryFilter)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                    ))}
+                </SelectNative>
+              ) : null}
               <SelectNative
                 aria-label="Sort leads"
                 value={`${sortBy}:${sortOrder}`}
@@ -714,6 +773,8 @@ export function LeadsView({
                       priority: null,
                       tag: null,
                       source: null,
+                      service: null,
+                      scat: null,
                       archived: null,
                       sort: null,
                       dir: null,

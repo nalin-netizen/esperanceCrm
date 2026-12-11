@@ -22,6 +22,8 @@ import type { StorageBucketScope } from "@ba/types";
 import crypto from "node:crypto";
 import { AppError } from "@ba/utils";
 import { AuditService } from "./audit.service";
+import { assertCrmEntityAccess } from "./crm-access";
+import { WorkItemService } from "./work-item.service";
 import { assertValidOptionalUuid, assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
 
 /**
@@ -361,48 +363,32 @@ export class FileService {
       if (ctx.actor.role === "hr" && file.entity_type !== "work_item") {
         throw new AppError("FORBIDDEN", "HR role cannot access private commercial or client documents.", 403);
       }
+      // P1-003: same record-access rules as the record itself (current handler
+      // after a transfer, team scope, managers, reviewers), not "uploader only".
+      const recordTypes = ["lead", "client", "deal", "proposal", "project"] as const;
       if (file.entity_type === "work_item" && file.entity_id) {
-        const wRes = await ctx.db
-          .from("work_items")
-          .select("id, owner_id, created_by, is_private")
-          .eq("id", file.entity_id)
-          .maybeSingle();
-        const w = wRes.data as { owner_id?: string; created_by?: string; is_private?: boolean } | null;
-        const canViewWorkItem =
-          w &&
-          (w.owner_id === ctx.actor.userId ||
-            w.created_by === ctx.actor.userId ||
-            (!w.is_private && (ctx.actor.role === "admin" || ctx.actor.role === "ops_manager")));
-        if (!canViewWorkItem) {
+        try {
+          await WorkItemService.getVisible(ctx, file.entity_id);
+        } catch {
           throw new AppError("FORBIDDEN", "You do not have permission to download this work item attachment.", 403);
         }
-      } else if (file.entity_type === "proposal") {
-        if (!canPerform(ctx.actor, "proposal:manage")) {
+      } else if ((recordTypes as readonly string[]).includes(file.entity_type)) {
+        if (file.entity_type === "proposal" && !canPerform(ctx.actor, "proposal:manage")) {
           throw new AppError("FORBIDDEN", "Your role cannot download commercial proposal files.", 403);
-        }
-        if (
-          ctx.actor.role !== "admin" &&
-          ctx.actor.role !== "ops_manager" &&
-          ctx.actor.role !== "manager" &&
-          file.owner_id !== ctx.actor.userId
-        ) {
-          throw new AppError("FORBIDDEN", "You can only download proposals owned by your account.", 403);
-        }
-      } else if (file.entity_type === "client" || file.entity_type === "deal" || file.entity_type === "lead") {
-        const needed = file.entity_type === "deal" ? "deal:read" : file.entity_type === "client" ? "client:read" : "lead:read";
-        if (!canPerform(ctx.actor, needed)) {
-          throw new AppError("FORBIDDEN", "You are not authorized to download this record file.", 403);
         }
         if (file.entity_type === "deal" && ctx.actor.role === "sdr") {
           throw new AppError("FORBIDDEN", "SDR role cannot download deal attachments.", 403);
         }
-      }
-      if (
-        file.entity_type !== "work_item" &&
-        ctx.actor.role !== "admin" &&
-        ctx.actor.role !== "ops_manager" &&
-        file.owner_id !== ctx.actor.userId
-      ) {
+        if (file.entity_id) {
+          try {
+            await assertCrmEntityAccess(ctx, file.entity_type as (typeof recordTypes)[number], file.entity_id);
+          } catch {
+            throw new AppError("FORBIDDEN", "You are not authorized to download this record file.", 403);
+          }
+        } else if (ctx.actor.role !== "admin" && ctx.actor.role !== "ops_manager" && file.owner_id !== ctx.actor.userId) {
+          throw new AppError("FORBIDDEN", "You do not have permission to download this private file.", 403);
+        }
+      } else if (ctx.actor.role !== "admin" && ctx.actor.role !== "ops_manager" && file.owner_id !== ctx.actor.userId) {
         throw new AppError("FORBIDDEN", "You do not have permission to download this private file.", 403);
       }
     }

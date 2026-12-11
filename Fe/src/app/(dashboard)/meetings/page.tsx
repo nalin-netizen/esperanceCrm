@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { MeetingService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { MeetingsView } from "@/features/crm/activities-meetings-views";
 
@@ -14,7 +14,7 @@ export default async function MeetingsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "meeting:manage" });
+  const ctx = await requirePageAccess("/meetings");
   const params = await searchParams;
   const status = oneOf(params.status, MEETING_STATUSES);
   const res = await MeetingService.listMeetingsPage(ctx, {

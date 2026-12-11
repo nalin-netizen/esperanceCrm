@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { formatDateTime, NotificationService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { Pagination } from "@/components/tables/pagination-bar";
 import { PageHeader, SectionHeader, StatusBadge, StatusDot } from "@/components/shared/kpi-card";
@@ -36,7 +36,7 @@ export default async function NotificationsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext();
+  const ctx = await requirePageAccess("/notifications");
   const params = await searchParams;
   const unreadOnly = firstParam(params.filter) === "unread";
   const pageSize = parsePageSizeParam(params.psize);

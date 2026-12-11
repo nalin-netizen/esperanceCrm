@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, ImportService, type ImportMode } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { ExcelUploadWizard } from "@/features/imports/excel-upload-wizard";
 
 export const metadata: Metadata = { title: "Import Leads" };
@@ -11,7 +11,7 @@ export default async function UploadsPage({
 }: {
   searchParams: Promise<{ mode?: string }>;
 }) {
-  const ctx = await requireServiceContext({ requiredAnyAction: ["lead:import", "work:import"] });
+  const ctx = await requirePageAccess("/uploads");
   const params = await searchParams;
   const canImportLeads = canPerform(ctx.actor, "lead:import");
   const canImportActivities = canPerform(ctx.actor, "work:import");

@@ -9,6 +9,7 @@ import type { ImportMode } from "@ba/types";
 import { AppError, generateSafeCsv } from "@ba/utils";
 import { findExistingLeadFingerprints } from "./aggregates";
 import { AuditService } from "./audit.service";
+import { LeadServiceRequirementService } from "./lead-service-requirements.service";
 import { NotificationService } from "./notification.service";
 import { assertValidUuid, getTeamMemberIds, type ServiceContext, unwrapSupabaseError } from "./base";
 
@@ -101,6 +102,13 @@ export class ImportService {
     }
 
     if (input.mode === "lead_import") {
+      const svcRes = await ctx.db
+        .from("services")
+        .select("id, code, name")
+        .eq("is_active", true)
+        .is("archived_at", null);
+      const activeServices = (svcRes.data ?? []) as Array<{ id: string; code: string; name: string }>;
+
       // Look up ONLY the fingerprints present in this spreadsheet instead of
       // downloading every lead fingerprint (that read was truncated at
       // PostgREST's 1,000-row cap). The lookup RPC checks ALL leads, not just
@@ -109,7 +117,8 @@ export class ImportService {
       const firstPass = validateAndPreviewLeadRows({
         rows: parsed.rows,
         columnMapping: input.columnMapping,
-        existingFingerprints: new Set<string>()
+        existingFingerprints: new Set<string>(),
+        activeServices
       });
       const existingFingerprints = await findExistingLeadFingerprints(
         ctx,
@@ -345,14 +354,27 @@ export class ImportService {
       });
 
       for (const chunk of chunkValues(inserts, STAGING_CHUNK)) {
-        const insRes = await ctx.db.from("leads").insert(chunk).select("id");
+        const insRes = await ctx.db.from("leads").insert(chunk).select("id, duplicate_fingerprint");
         if (insRes.error) {
           if (insRes.error.code === "23505") {
             throw new AppError("CONFLICT", "One or more leads in this batch already exist in the system.", 409, insRes.error.message);
           }
           throw new AppError("IMPORT_COMMIT_FAILED", "Lead batch commit failed.", 500, insRes.error.message);
         }
-        addedRows += insRes.data?.length ?? chunk.length;
+        const insertedRows = (insRes.data ?? []) as Array<{ id: string; duplicate_fingerprint?: string | null }>;
+        addedRows += insertedRows.length || chunk.length;
+        for (const inserted of insertedRows) {
+          const matchingStaged = validRows.find((r) => r.duplicate_fingerprint === inserted.duplicate_fingerprint);
+          const n = (matchingStaged?.normalized_payload ?? {}) as Record<string, unknown>;
+          const sIds = Array.isArray(n.serviceIds) ? (n.serviceIds as string[]) : [];
+          if (sIds.length > 0) {
+            await LeadServiceRequirementService.attachOnCreate(
+              ctx,
+              inserted.id,
+              sIds.map((sid) => ({ serviceId: sid }))
+            );
+          }
+        }
       }
     } else if (mode === "activity_import" && validRows.length > 0) {
       const performerId = String(batch.uploader_id || ctx.actor.userId);

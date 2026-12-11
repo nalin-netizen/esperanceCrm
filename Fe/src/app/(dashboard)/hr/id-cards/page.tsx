@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { canPerform, CompanySettingsService, IdCardService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { HrIdCardsView } from "@/features/hr/hr-id-cards-view";
 
 export const metadata: Metadata = { title: "Employee ID Cards" };
 export const dynamic = "force-dynamic";
 
 export default async function HrIdCardsPage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "id_card:generate",
-    allowedRoles: ["admin", "hr"]
-  });
+  const ctx = await requirePageAccess("/hr/id-cards");
 
   const [cards, templates, companySettings, employees] = await Promise.all([
     IdCardService.listCards(ctx),

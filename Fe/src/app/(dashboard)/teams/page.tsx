@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { canPerform, HrOnboardingService, TeamService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { ButtonLink } from "@/components/ui/button-link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/primitives";
@@ -10,10 +10,7 @@ export const metadata: Metadata = { title: "Departments & Teams" };
 export const dynamic = "force-dynamic";
 
 export default async function TeamsPage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "employee:read_directory",
-    allowedRoles: ["admin", "ops_manager", "manager", "hr"]
-  });
+  const ctx = await requirePageAccess("/teams");
   const [teams, departments] = await Promise.all([
     TeamService.listTeams(ctx),
     HrOnboardingService.listDepartments(ctx).catch(() => [])

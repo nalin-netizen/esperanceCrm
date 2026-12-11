@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { KPIService, PermissionService, SettingsService, TagService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { SettingsWorkspace } from "@/features/admin/admin-controls";
 
@@ -8,7 +8,7 @@ export const metadata: Metadata = { title: "Settings" };
 export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
-  const ctx = await requireServiceContext({ requiredAction: "settings:manage" });
+  const ctx = await requirePageAccess("/settings");
   const [settings, services, terms, tags, kpiThresholds, roleMatrix] = await Promise.all([
     SettingsService.listSettings(ctx),
     SettingsService.listServiceCatalogue(ctx),

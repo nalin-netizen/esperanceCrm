@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
-import { getDefaultDashboardPath } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { getHomePath, ROLE_DASHBOARD_PATHS } from "@esperance/ba";
+import { requirePageAccess } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
-/** Legacy `/dashboard` bookmark redirects directly to the actor's role dashboard. */
+/** `/dashboard` resolves to the actor's home: template dashboard, or My Workspace for custom roles. */
 export default async function DashboardEntryPage() {
-  const ctx = await requireServiceContext();
-  redirect(getDefaultDashboardPath(ctx.actor.role, false));
+  const ctx = await requirePageAccess("/dashboard");
+  redirect(getHomePath(ctx.actor, ROLE_DASHBOARD_PATHS));
 }

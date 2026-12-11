@@ -20,7 +20,7 @@ import {
 import { reviewDailyUpdateSchema, submitDailyUpdateSchema, updateKpiThresholdsSchema } from "@ba/validation";
 import { aggregateSalesWorkStats } from "./aggregates";
 import { AuditService } from "./audit.service";
-import { assertValidIsoTimestamp, assertValidOptionalUuid, assertValidUuid, type ServiceContext, unwrapSupabaseError } from "./base";
+import { assertValidIsoTimestamp, assertValidOptionalUuid, assertValidUuid, getManagedEmployeeIds, type ServiceContext, unwrapSupabaseError } from "./base";
 
 export class KPIService {
   /**
@@ -217,18 +217,22 @@ export class DailyUpdateService {
     const dayStart = `${workDate}T00:00:00+05:30`;
     const dayEnd = `${workDate}T23:59:59+05:30`;
 
-    const [actRes, mtgRes, leadRes, clientRes, trfRes, dealRes] = await Promise.all([
+    const [actRes, mtgRes, leadRes, clientRes, trfRes, dealRes, workDoneRes, workSubRes] = await Promise.all([
       ctx.db.from("activities").select("activity_type, call_outcome, upload_batch_id").eq("performer_id", userId).gte("work_at", dayStart).lte("work_at", dayEnd),
       ctx.db.from("meetings").select("status").eq("organizer_id", userId).gte("scheduled_at", dayStart).lte("scheduled_at", dayEnd),
       ctx.db.from("leads").select("status").eq("original_generator_id", userId).gte("created_at", dayStart).lte("created_at", dayEnd),
       ctx.db.from("clients").select("id").eq("original_generator_id", userId).gte("created_at", dayStart).lte("created_at", dayEnd),
       ctx.db.from("client_transfers").select("id").eq("initiated_by", userId).eq("status", "accepted").gte("accepted_at", dayStart).lte("accepted_at", dayEnd),
-      ctx.db.from("deals").select("stage").eq("owner_id", userId).gte("won_at", dayStart).lte("won_at", dayEnd)
+      ctx.db.from("deals").select("stage").eq("owner_id", userId).gte("won_at", dayStart).lte("won_at", dayEnd),
+      ctx.db.from("work_items").select("id").eq("owner_id", userId).is("archived_at", null).gte("completed_at", dayStart).lte("completed_at", dayEnd),
+      ctx.db.from("work_item_submissions").select("id").eq("submitted_by", userId).gte("submitted_at", dayStart).lte("submitted_at", dayEnd)
     ]);
 
     const acts = actRes.data ?? [];
     const calls = acts.filter((a) => a.activity_type === "call");
     return {
+      tasksCompletedToday: (workDoneRes.data ?? []).length,
+      workSubmittedForReview: (workSubRes.data ?? []).length,
       callsCompleted: calls.length,
       connectedCalls: calls.filter((a) => a.call_outcome === "connected" || a.call_outcome === "interested").length,
       meetingsScheduled: (mtgRes.data ?? []).length,
@@ -298,14 +302,8 @@ export class DailyUpdateService {
     if (reviewScope === "own") {
       query = query.eq("user_id", ctx.actor.userId);
     } else if (reviewScope === "team") {
-      if (ctx.actor.teamId) {
-        const membersRes = await ctx.db.from("profiles").select("id").eq("team_id", ctx.actor.teamId);
-        const memberIds = (membersRes.data ?? []).map((m) => String(m.id));
-        if (!memberIds.includes(ctx.actor.userId)) memberIds.push(ctx.actor.userId);
-        query = query.in("user_id", memberIds);
-      } else {
-        query = query.eq("user_id", ctx.actor.userId);
-      }
+      const memberIds = await getManagedEmployeeIds(ctx);
+      query = query.in("user_id", memberIds);
     }
 
     const res = await query;
@@ -322,11 +320,13 @@ export class DailyUpdateService {
     const existingRes = await ctx.db.from("daily_updates").select("id, user_id").eq("id", dailyUpdateId).single();
     const existing = unwrapSupabaseError(existingRes, "Daily update not found");
     if (scope === "team") {
-      const targetProf = await ctx.db.from("profiles").select("team_id").eq("id", existing.user_id).maybeSingle();
-      requireRecordOwnershipOrScope(ctx.actor, "daily_update:review", {
-        ownerId: existing.user_id,
-        teamId: (targetProf.data?.team_id as string | null) ?? null
-      });
+      const memberIds = await getManagedEmployeeIds(ctx);
+      if (!memberIds.includes(String(existing.user_id))) {
+        requireRecordOwnershipOrScope(ctx.actor, "daily_update:review", {
+          ownerId: existing.user_id,
+          teamId: null
+        });
+      }
     }
     const res = await ctx.db
       .from("daily_updates")

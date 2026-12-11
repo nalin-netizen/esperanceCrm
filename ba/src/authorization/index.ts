@@ -13,6 +13,11 @@ import {
   type PermissionCatalogItem
 } from "./matrix";
 
+export * from "./resolver";
+export * from "./custom-roles";
+export * from "./page-registry";
+export * from "./feature-registry";
+
 export {
   ALL_PERMISSION_ACTIONS,
   canPerform,
@@ -36,13 +41,25 @@ export function assertActiveActor(actor: ActorContext): void {
   }
 }
 
+/** True unless Admin Feature Control switched this feature (or a parent / dependency) off for the actor. */
+export function isFeatureAvailable(actor: ActorContext, featureKey: string): boolean {
+  return !(actor.unavailableFeatures ?? []).includes(featureKey);
+}
+
+/** Server-side gate for features that have no permission action of their own (comments, reminders, work, search). */
+export function assertFeatureAvailable(actor: ActorContext, featureKey: string): void {
+  if (!isFeatureAvailable(actor, featureKey)) {
+    throw new AppError("FEATURE_DISABLED", "This feature is turned off for your account. Contact your administrator.", 403);
+  }
+}
+
 export function requirePermission(actor: ActorContext, action: PermissionAction): AccessScope {
   assertActiveActor(actor);
   const scope = getPermissionScope(actor, action);
   if (scope === "none") {
     throw new AppError(
       "FORBIDDEN",
-      `Role "${actor.role}" is not authorized to perform "${action}".`,
+      `Role "${actor.customRole?.name ?? actor.role}" is not authorized to perform "${action}".`,
       403
     );
   }

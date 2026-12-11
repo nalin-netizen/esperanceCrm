@@ -4,6 +4,7 @@ export * from "./config/semantic-registry";
 export * from "./config/performance-engine";
 export * from "./config/kpi-catalog";
 export * from "./config/terminology";
+export * from "./config/service-constants";
 export {
   ALL_PERMISSION_ACTIONS,
   canPerform,
@@ -37,3 +38,7 @@ export function formatInrFromPaise(paise: number | bigint): string {
     maximumFractionDigits: rupees % 1 === 0 ? 0 : 2
   }).format(rupees);
 }
+export * from "./authorization/resolver";
+export * from "./authorization/custom-roles";
+export * from "./authorization/page-registry";
+export * from "./authorization/feature-registry";

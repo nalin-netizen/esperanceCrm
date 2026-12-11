@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { AttendanceService, LeavePolicyService, LeaveService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { MyAttendanceView } from "@/features/attendance/my-attendance-view";
 
 export const metadata: Metadata = { title: "My Attendance" };
 export const dynamic = "force-dynamic";
 
 export default async function MyAttendancePage() {
-  const ctx = await requireServiceContext({ requiredAction: "attendance:self" });
+  const ctx = await requirePageAccess("/my-attendance");
 
   const [today, history, leaves, arrangements, corrections, holidays, register, sessions, leaveTypes] = await Promise.all([
     AttendanceService.getMyTodaySummary(ctx),

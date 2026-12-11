@@ -42,8 +42,42 @@ export async function middleware(request: NextRequest) {
   // cookies via setAll above) and then verifies the JWT signature, unlike
   // getSession(), which trusts the cookie as-is. Authorization still happens
   // per request in requireServiceContext (getUser() + active profile check).
-  await supabase.auth.getClaims();
+  let shouldClearStaleSession = false;
+  try {
+    const { error } = await supabase.auth.getClaims();
+    if (error && isStaleRefreshError(error)) {
+      shouldClearStaleSession = true;
+    }
+  } catch (err) {
+    if (isStaleRefreshError(err)) {
+      shouldClearStaleSession = true;
+    } else {
+      throw err;
+    }
+  }
+
+  if (shouldClearStaleSession) {
+    const authCookies = request.cookies
+      .getAll()
+      .filter((c) => c.name.startsWith("sb-") && c.name.includes("-auth-token"));
+    authCookies.forEach((c) => request.cookies.delete(c.name));
+    response = NextResponse.next({ request });
+    authCookies.forEach((c) => response.cookies.delete(c.name));
+  }
+
   return response;
+}
+
+function isStaleRefreshError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const rec = err as { code?: unknown; message?: unknown };
+  const code = typeof rec.code === "string" ? rec.code : "";
+  const msg = typeof rec.message === "string" ? rec.message : "";
+  return (
+    code === "refresh_token_not_found" ||
+    code === "invalid_grant" ||
+    /refresh token not found|invalid refresh token/i.test(msg)
+  );
 }
 
 export const config = {

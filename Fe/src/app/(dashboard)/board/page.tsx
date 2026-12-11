@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { TagService, WorkItemService, toIstDateString } from "@esperance/ba";
 import { PageHeader } from "@/components/shared/kpi-card";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam } from "@/lib/list-params";
 import { WorkBoard, type DueFilter } from "@/features/workspace/work-board";
 import { WorkspaceDock } from "@/features/workspace/workspace-dock";
@@ -17,7 +17,7 @@ export default async function BoardPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext();
+  const ctx = await requirePageAccess("/board");
   const params = await searchParams;
   const [items, preferences, availableTags, employees] = await Promise.all([
     WorkItemService.listMine(ctx),
@@ -26,7 +26,8 @@ export default async function BoardPage({
     WorkItemService.listAuthorizedCalendarEmployees(ctx)
   ]);
 
-  const card = firstParam(params.card);
+  // `item` is the link format used by review notifications (migration 0031).
+  const card = firstParam(params.card) ?? firstParam(params.item);
   const due = firstParam(params.due) as DueFilter | undefined;
 
   return (

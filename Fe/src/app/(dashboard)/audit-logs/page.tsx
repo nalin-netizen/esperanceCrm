@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { AuditService, formatDateTime, humanizeValue, ROLE_SHORT_LABELS, type AppRole } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { Pagination } from "@/components/tables/pagination-bar";
@@ -15,7 +15,7 @@ export default async function AuditLogsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "audit:read" });
+  const ctx = await requirePageAccess("/audit-logs");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const page = parsePageParam(params.page);

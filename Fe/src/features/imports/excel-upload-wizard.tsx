@@ -20,6 +20,7 @@ const DEFAULT_LEAD_MAPPING = {
   city: "City",
   lead_source: "Source",
   status: "Status",
+  interested_services: "Services",
   notes: "Notes"
 };
 

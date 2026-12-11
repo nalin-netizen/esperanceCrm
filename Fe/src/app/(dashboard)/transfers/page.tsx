@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LeadService, TransferService, UserService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { firstParam, oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { TransfersView } from "@/features/transfers/transfers-view";
 import { TRANSFER_TAB_KEYS } from "@/features/transfers/transfer-tabs";
@@ -13,7 +13,7 @@ export default async function TransfersPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "transfer:initiate" });
+  const ctx = await requirePageAccess("/transfers");
   const params = await searchParams;
   const leadId = firstParam(params.leadId) || undefined;
   const tab = oneOf(params.tab, TRANSFER_TAB_KEYS) ?? "incoming";

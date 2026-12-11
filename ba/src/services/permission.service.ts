@@ -6,8 +6,13 @@ import {
   PERMISSION_CATALOG,
   PERMISSION_MATRIX,
   requirePermission,
+  resolveEffectiveAccess,
+  resolveFeatureAvailability,
+  summarizeUnavailable,
   type AccessScope,
-  type PermissionAction
+  type FeatureConfigRow,
+  type PermissionAction,
+  type ResolverOverride
 } from "@ba/authorization";
 import { ALL_ROLES } from "@ba/config";
 import { isSupabaseConfigured } from "@ba/integrations";
@@ -19,6 +24,7 @@ import type {
 } from "@ba/types";
 import { AppError } from "@ba/utils";
 import { AuditService } from "./audit.service";
+import { CustomRoleService } from "./custom-role.service";
 import { assertValidUuid, parseOrThrow, type ServiceContext, unwrapSupabaseError } from "./base";
 
 const ACCESS_SCOPES = ["all", "team", "own", "limited", "none"] as const;
@@ -56,26 +62,34 @@ export interface RoleMatrixRow {
 
 export class PermissionService {
   /**
-   * Resolves effective permissions for an authenticated actor from Supabase
-   * (`role_permissions` merged with non-expired `employee_permission_overrides`),
-   * preserving baseline `PERMISSION_MATRIX` defaults when rows are absent.
+   * Resolves effective permissions through the central resolver
+   * (`@ba/authorization/resolver`): eligibility -> protected rules -> employee
+   * deny -> employee grant -> custom role / template role -> default deny.
    */
-  static async resolveEffectivePermissions(
+  static async resolveActorAccess(
     db: SupabaseClient,
-    userId: string,
-    role: AppRole
-  ): Promise<Record<string, AccessScope>> {
-    const resolved: Record<string, AccessScope> = {};
-    for (const action of ALL_PERMISSION_ACTIONS) {
-      resolved[action] = PERMISSION_MATRIX[action][role];
+    profile: {
+      id: string;
+      role: AppRole;
+      employment_status?: string | null;
+      account_status?: string | null;
+      archived_at?: string | null;
+      team_id?: string | null;
+      department_id?: string | null;
     }
-
-    const [roleRes, overrideRes] = await Promise.all([
-      db.from("role_permissions").select("action, scope").eq("role", role),
+  ): Promise<{
+    effectivePermissions: Record<string, AccessScope>;
+    customRole: { id: string; name: string } | null;
+    unavailableFeatures: string[];
+  }> {
+    const [roleRes, overrideRes, registry, featureRows] = await Promise.all([
+      db.from("role_permissions").select("action, scope").eq("role", profile.role),
       db
         .from("employee_permission_overrides")
         .select("action, mode, scope, effective_from, expires_at")
-        .eq("user_id", userId)
+        .eq("user_id", profile.id),
+      CustomRoleService.loadRegistry(db),
+      PermissionService.loadFeatureRows(db)
     ]);
 
     if ((roleRes.error || overrideRes.error) && isSupabaseConfigured()) {
@@ -87,53 +101,57 @@ export class PermissionService {
       );
     }
 
-    if (!roleRes.error && Array.isArray(roleRes.data)) {
-      for (const row of roleRes.data as Array<{ action: string; scope: AccessScope }>) {
-        if ((ALL_PERMISSION_ACTIONS as string[]).includes(row.action) && row.scope) {
-          if (
-            role === "admin" &&
-            CORE_ADMIN_PROTECTED_ACTIONS.has(row.action as PermissionAction) &&
-            row.scope !== "all"
-          ) {
-            continue;
-          }
-          resolved[row.action] = row.scope;
-        }
-      }
-    }
+    const customRole = CustomRoleService.resolveAssignedRole(registry.doc, profile.id);
+    const featureStatus = resolveFeatureAvailability(featureRows, {
+      userId: profile.id,
+      role: profile.role,
+      customRoleId: customRole?.id ?? null,
+      departmentId: profile.department_id ?? null,
+      teamId: profile.team_id ?? null
+    });
+    const { unavailableFeatures, blockedActions } = summarizeUnavailable(featureStatus);
+    const resolved = resolveEffectiveAccess({
+      blockedActions,
+      role: profile.role,
+      employmentStatus: profile.employment_status ?? "active",
+      accountStatus: profile.account_status ?? null,
+      archived: Boolean(profile.archived_at),
+      roleRows: !roleRes.error && Array.isArray(roleRes.data) ? (roleRes.data as Array<{ action: string; scope: AccessScope }>) : [],
+      overrides: !overrideRes.error && Array.isArray(overrideRes.data) ? (overrideRes.data as ResolverOverride[]) : [],
+      customRole
+    });
+    return {
+      effectivePermissions: resolved.scopes,
+      customRole: customRole ? { id: customRole.id, name: customRole.name } : null,
+      unavailableFeatures
+    };
+  }
 
-    if (!overrideRes.error && Array.isArray(overrideRes.data)) {
-      const nowMs = Date.now();
-      for (const ovr of overrideRes.data as Array<{
-        action: string;
-        mode: PermissionOverrideMode;
-        scope: AccessScope | null;
-        effective_from: string;
-        expires_at: string | null;
-      }>) {
-        if (!(ALL_PERMISSION_ACTIONS as string[]).includes(ovr.action)) continue;
-        const startMs = Date.parse(ovr.effective_from);
-        if (Number.isFinite(startMs) && startMs > nowMs) continue;
-        if (ovr.expires_at) {
-          const expMs = Date.parse(ovr.expires_at);
-          if (Number.isFinite(expMs) && expMs <= nowMs) continue;
-        }
-        if (
-          role === "admin" &&
-          CORE_ADMIN_PROTECTED_ACTIONS.has(ovr.action as PermissionAction) &&
-          ovr.mode === "deny"
-        ) {
-          continue;
-        }
-        if (ovr.mode === "deny") {
-          resolved[ovr.action] = "none";
-        } else if (ovr.mode === "allow" && ovr.scope) {
-          resolved[ovr.action] = ovr.scope;
-        }
-      }
+  /**
+   * Feature Control rows visible to the caller (RLS: shared scopes plus the
+   * caller's own employee rows). A missing table (migration 0035 not applied
+   * yet) means "no configuration"; any other failure fails closed.
+   */
+  static async loadFeatureRows(db: SupabaseClient): Promise<FeatureConfigRow[]> {
+    const res = await db
+      .from("feature_configurations")
+      .select("feature_key, scope_type, scope_ref, mode, effective_from, expires_at");
+    if (res.error) {
+      const code = (res.error as { code?: string }).code ?? "";
+      if (code === "42P01" || code === "PGRST205" || !isSupabaseConfigured()) return [];
+      throw new AppError("PERMISSION_LOOKUP_FAILED", "Unable to verify feature availability.", 503, res.error.message);
     }
+    return (res.data ?? []) as FeatureConfigRow[];
+  }
 
-    return resolved;
+  /** Back-compat wrapper: effective scopes for an (assumed active) user. */
+  static async resolveEffectivePermissions(
+    db: SupabaseClient,
+    userId: string,
+    role: AppRole
+  ): Promise<Record<string, AccessScope>> {
+    const { effectivePermissions } = await this.resolveActorAccess(db, { id: userId, role });
+    return effectivePermissions;
   }
 
   static async listRoleMatrix(ctx: ServiceContext): Promise<RoleMatrixRow[]> {

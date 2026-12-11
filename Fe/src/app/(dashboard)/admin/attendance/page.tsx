@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import { AttendanceService, canPerform, LeaveService } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { TeamAttendanceView } from "@/features/attendance/team-attendance-view";
 
 export const metadata: Metadata = { title: "Attendance & Operations" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminAttendancePage() {
-  const ctx = await requireServiceContext({
-    requiredAction: "attendance:read_team",
-    allowedRoles: ["admin", "hr", "ops_manager"]
-  });
+  const ctx = await requirePageAccess("/admin/attendance");
 
   const canManageSchedules = canPerform(ctx.actor, "schedule:manage");
   const [daily, register, leaves, arrangements, corrections, schedules, holidays, sessions] = await Promise.all([

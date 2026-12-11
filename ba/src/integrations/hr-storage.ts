@@ -98,9 +98,9 @@ function safeExt(filename: string): string {
  * Generates opaque server-side R2 object keys without sensitive PII/Aadhaar/PAN numbers.
  */
 export function buildHrOpaqueObjectKey(input: {
-  folder: "employees" | "recruitment" | "policies" | "settlements";
+  folder: "employees" | "recruitment" | "policies" | "settlements" | "commercial";
   ownerId: string;
-  subfolder: "documents" | "payroll" | "letters" | "resumes" | "reimbursements" | "policies" | "fnf" | "id-cards" | "profile";
+  subfolder: "documents" | "payroll" | "letters" | "resumes" | "reimbursements" | "policies" | "fnf" | "id-cards" | "profile" | "proposals";
   filename: string;
 }): string {
   const uuid = crypto.randomUUID();
@@ -121,13 +121,13 @@ export async function storeGeneratedPrivatePdf(input: {
   scope?: StorageBucketScope;
   entityType: string;
   entityId: string;
-  subfolder: "payroll" | "letters" | "fnf" | "id-cards";
+  subfolder: "payroll" | "letters" | "fnf" | "id-cards" | "proposals";
   filename: string;
   bytes: Uint8Array;
 }): Promise<{ fileId: string; objectKey: string; storageProvider: "r2" | "supabase" | "metadata_only" }> {
   const scope: StorageBucketScope = input.scope ?? "hr_confidential";
   const objectKey = buildHrOpaqueObjectKey({
-    folder: input.subfolder === "fnf" ? "settlements" : "employees",
+    folder: input.subfolder === "fnf" ? "settlements" : input.subfolder === "proposals" ? "commercial" : "employees",
     ownerId: input.ownerId,
     subfolder: input.subfolder,
     filename: input.filename

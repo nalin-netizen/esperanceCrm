@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { Archive, RotateCcw, Pencil, Plus, Tags, Trash2, Users } from "lucide-react";
+import { Archive, FolderKanban, Pencil, Plus, RotateCcw, Tags, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import {
   clientContactSchema,
@@ -15,9 +15,11 @@ import {
   type LeadPriority,
   type TagRecord
 } from "@esperance/ba/shared";
+import type { LeadServiceItem } from "@esperance/ba";
 import { PriorityBadge, ServiceBadge, StatusBadge, TagList, Timeline, type TimelineItem } from "@/components/shared/kpi-card";
 import { ReasonDialog } from "@/components/shared/reason-dialog";
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -50,6 +52,7 @@ const CLIENT_TABS = [
   "Deals",
   "Proposals",
   "Services",
+  "Projects",
   "Documents",
   "Onboarding"
 ] as const;
@@ -67,6 +70,8 @@ export function ClientProfileTabs({
   deals,
   proposals,
   services,
+  leadServices = [],
+  projects = [],
   terms,
   canCommercial,
   canArchive = false
@@ -83,6 +88,8 @@ export function ClientProfileTabs({
   deals: Array<Record<string, unknown>>;
   proposals: Array<Record<string, unknown>>;
   services: Array<Record<string, unknown>>;
+  leadServices?: LeadServiceItem[];
+  projects?: Array<Record<string, unknown>>;
   terms: Array<Record<string, unknown>>;
   canCommercial: boolean;
   canArchive?: boolean;
@@ -111,6 +118,8 @@ export function ClientProfileTabs({
     country: String(client.country || "India"),
     status: String(client.status || "prospect") as ClientStatus,
     priority: String(client.priority || "medium") as LeadPriority,
+    gstin: String(client.gstin || ""),
+    billingAddress: String(client.billing_address || ""),
     notes: String(client.notes || "")
   });
 
@@ -135,6 +144,8 @@ export function ClientProfileTabs({
         country: String(client.country || "India"),
         status: String(client.status || "prospect") as ClientStatus,
         priority: String(client.priority || "medium") as LeadPriority,
+        gstin: String(client.gstin || ""),
+        billingAddress: String(client.billing_address || ""),
         notes: String(client.notes || "")
       });
     }
@@ -154,6 +165,8 @@ export function ClientProfileTabs({
       country: editForm.country || "India",
       status: editForm.status,
       priority: editForm.priority,
+      gstin: editForm.gstin || null,
+      billingAddress: editForm.billingAddress || null,
       notes: editForm.notes || null
     });
     if (!parsed.success) {
@@ -473,19 +486,35 @@ export function ClientProfileTabs({
           ) : null}
 
           {activeTab === "Deals" ? (
-            deals.length === 0 ? <p className="text-muted-foreground">No commercial deals yet.</p> : (
-              <div className="divide-y divide-border">
-                {deals.map((d) => (
-                  <div key={String(d.id)} className="flex items-center justify-between py-2">
-                    <span>{String(d.deal_code)} · {String(d.title)}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="tabular-nums font-semibold">{formatInrFromPaise(Number(d.value_paise || 0))}</span>
-                      <StatusBadge value={String(d.stage)} domain="deal" />
+            <div className="space-y-3">
+              {canCommercial && !isArchived ? (
+                <div className="flex justify-end">
+                  <ButtonLink href={`${routes.deals}?clientId=${clientId}&create=1`} size="sm">
+                    <Plus className="h-3.5 w-3.5" /> New Deal
+                  </ButtonLink>
+                </div>
+              ) : null}
+              {deals.length === 0 ? (
+                <p className="text-muted-foreground">No commercial deals yet.</p>
+              ) : (
+                <div className="divide-y divide-border">
+                  {deals.map((d) => (
+                    <div key={String(d.id)} className="flex items-center justify-between py-2.5">
+                      <Link
+                        href={routes.deal({ id: String(d.id), code: d.deal_code ? String(d.deal_code) : null })}
+                        className="font-medium text-foreground hover:text-primary"
+                      >
+                        {String(d.deal_code)} · {String(d.title)}
+                      </Link>
+                      <div className="flex items-center gap-2">
+                        <span className="tabular-nums font-semibold">{formatInrFromPaise(Number(d.value_paise || 0))}</span>
+                        <StatusBadge value={String(d.stage)} domain="deal" />
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )
+                  ))}
+                </div>
+              )}
+            </div>
           ) : null}
 
           {activeTab === "Proposals" ? (
@@ -502,19 +531,68 @@ export function ClientProfileTabs({
           ) : null}
 
           {activeTab === "Services" ? (
-            services.length === 0 ? <p className="text-muted-foreground">No services confirmed yet.</p> : (
-              <div className="divide-y divide-border">
-                {services.map((s) => (
-                  <div key={String(s.id)} className="flex items-center justify-between py-2">
-                    <div className="flex items-center gap-2">
-                      <ServiceBadge name={String(s.service_name)} />
-                      <span className="text-muted-foreground">{s.is_custom ? "(Custom)" : "(Standard)"}</span>
-                    </div>
-                    <span className="tabular-nums font-semibold">{formatInrFromPaise(Number(s.negotiated_price_paise || 0))}</span>
+            <div className="space-y-4">
+              {services.length > 0 ? (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Contracted Deal Services</h4>
+                  <div className="divide-y divide-border rounded-md border border-border px-3">
+                    {services.map((s) => (
+                      <div key={String(s.id)} className="flex items-center justify-between py-2">
+                        <div className="flex items-center gap-2">
+                          <ServiceBadge name={String(s.service_name)} />
+                          <span className="text-muted-foreground">{s.is_custom ? "(Custom)" : "(Catalogue)"}</span>
+                        </div>
+                        <span className="tabular-nums font-semibold">{formatInrFromPaise(Number(s.negotiated_price_paise || 0))}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
+              ) : null}
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Lead & Discovery Services</h4>
+                {leadServices.length === 0 ? (
+                  <p className="text-muted-foreground">No lead or discovery services linked yet.</p>
+                ) : (
+                  <div className="divide-y divide-border rounded-md border border-border px-3">
+                    {leadServices.map((ls) => (
+                      <div key={ls.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge tone={ls.isPrimary ? "info" : "neutral"}>{ls.serviceName}</Badge>
+                          {ls.serviceCode ? <span className="font-mono text-[11px] text-muted-foreground">{ls.serviceCode}</span> : null}
+                          <Badge tone="neutral">{ls.status.replace(/_/g, " ")}</Badge>
+                        </div>
+                        {ls.budgetPaise != null ? (
+                          <span className="tabular-nums text-xs text-muted-foreground">
+                            Est. {formatInrFromPaise(ls.budgetPaise)}
+                          </span>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            )
+            </div>
+          ) : null}
+
+          {activeTab === "Projects" ? (
+            <div className="space-y-3">
+              {projects.length === 0 ? (
+                <p className="text-muted-foreground">No delivery projects linked to this client yet.</p>
+              ) : (
+                <div className="divide-y divide-border rounded-md border border-border px-3">
+                  {projects.map((prj) => (
+                    <div key={String(prj.id)} className="flex items-center justify-between py-2.5">
+                      <Link href={`/projects/${String(prj.id)}`} className="flex items-center gap-2 font-medium text-foreground hover:text-primary">
+                        <FolderKanban className="size-4 text-primary" />
+                        <span>{String(prj.project_code)} · {String(prj.name)}</span>
+                      </Link>
+                      <Badge tone="neutral">{String(prj.status).replace(/_/g, " ")}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           ) : null}
 
           {activeTab === "Documents" ? (
@@ -597,6 +675,12 @@ export function ClientProfileTabs({
               <Input value={editForm.country} onChange={(e) => setEditForm({ ...editForm, country: e.target.value })} />
             </FormField>
           </div>
+          <FormField label="GSTIN">
+            <Input value={editForm.gstin} onChange={(e) => setEditForm({ ...editForm, gstin: e.target.value })} placeholder="15-character GSTIN" />
+          </FormField>
+          <FormField label="Billing Address">
+            <Textarea rows={2} value={editForm.billingAddress} onChange={(e) => setEditForm({ ...editForm, billingAddress: e.target.value })} />
+          </FormField>
           <FormField label="Notes">
             <Textarea value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
           </FormField>

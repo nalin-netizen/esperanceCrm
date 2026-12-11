@@ -20,6 +20,8 @@ export type PermissionAction =
   | "deal:read"
   | "deal:write"
   | "proposal:manage"
+  | "project:read"
+  | "project:manage"
   | "onboarding:finalize"
   | "onboarding:handover_ack"
   | "daily_update:submit"
@@ -75,7 +77,11 @@ export type PermissionAction =
   | "bank:read"
   | "bank:read_full"
   | "bank:manage"
-  | "bank:verify";
+  | "bank:verify"
+  | "service:read"
+  | "service:manage"
+  | "service:configure_pricing"
+  | "service:view_reports";
 
 export type { AccessScope };
 
@@ -99,6 +105,9 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "deal:read": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "limited", bdm: "own", sales: "own" },
   "deal:write": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "none", bdm: "own", sales: "own" },
   "proposal:manage": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "none", bdm: "own", sales: "own" },
+  // Projects: own = projects the employee manages or has work on (RLS enforces the same rule).
+  "project:read": { admin: "all", ops_manager: "all", manager: "team", hr: "own", sdr: "own", bdm: "own", sales: "own" },
+  "project:manage": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "none", bdm: "none", sales: "none" },
   "onboarding:finalize": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "none", bdm: "own", sales: "own" },
   "onboarding:handover_ack": { admin: "all", ops_manager: "all", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
   "daily_update:submit": { admin: "own", ops_manager: "own", manager: "own", hr: "own", sdr: "own", bdm: "own", sales: "own" },
@@ -112,7 +121,7 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "employee:read_directory": { admin: "all", ops_manager: "limited", manager: "team", hr: "all", sdr: "own", bdm: "own", sales: "own" },
   "employee:read_private": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "employee:manage_hr": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
-  "hr_document:read": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "own", bdm: "own", sales: "own" },
+  "hr_document:read": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
   "hr_document:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "own", bdm: "own", sales: "own" },
   "hiring:read": { admin: "all", ops_manager: "all", manager: "team", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "hiring:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
@@ -156,7 +165,12 @@ export const PERMISSION_MATRIX: Record<PermissionAction, Record<AppRole, AccessS
   "bank:read": { admin: "all", ops_manager: "own", manager: "own", hr: "all", sdr: "own", bdm: "own", sales: "own" },
   "bank:read_full": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
   "bank:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
-  "bank:verify": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" }
+  "bank:verify": { admin: "all", ops_manager: "none", manager: "none", hr: "all", sdr: "none", bdm: "none", sales: "none" },
+  // Service catalogue: everyone can pick active services; only Admin changes the catalogue or its prices.
+  "service:read": { admin: "all", ops_manager: "all", manager: "all", hr: "all", sdr: "all", bdm: "all", sales: "all" },
+  "service:manage": { admin: "all", ops_manager: "none", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
+  "service:configure_pricing": { admin: "all", ops_manager: "none", manager: "none", hr: "none", sdr: "none", bdm: "none", sales: "none" },
+  "service:view_reports": { admin: "all", ops_manager: "all", manager: "team", hr: "none", sdr: "none", bdm: "own", sales: "own" }
 };
 
 export const CORE_ADMIN_PROTECTED_ACTIONS = new Set<PermissionAction>([
@@ -176,6 +190,7 @@ export interface PermissionCatalogItem {
 export const ALL_PERMISSION_ACTIONS = Object.keys(PERMISSION_MATRIX) as PermissionAction[];
 
 const PERMISSION_MODULES: Record<string, string> = {
+  service: "Services",
   lead: "Leads & Imports",
   work: "Leads & Imports",
   client: "Clients & Transfers",
@@ -185,6 +200,7 @@ const PERMISSION_MODULES: Record<string, string> = {
   deal: "Sales & Onboarding",
   proposal: "Sales & Onboarding",
   onboarding: "Sales & Onboarding",
+  project: "Projects & Delivery",
   daily_update: "Performance & Daily Reports",
   kpi: "Performance & Daily Reports",
   performance: "Performance & Daily Reports",

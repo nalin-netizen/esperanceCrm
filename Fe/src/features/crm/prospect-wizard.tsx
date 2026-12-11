@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Info } from "lucide-react";
 import { toast } from "sonner";
 import { registerProspectSchema, routes, type LeadRecord } from "@esperance/ba/shared";
+import type { LeadServiceItem } from "@esperance/ba";
 import { PageHeader } from "@/components/shared/kpi-card";
 import { Button, Card, CardContent, CardHeader, CardTitle, FormField, Input, SelectNative, Textarea } from "@/components/ui/primitives";
+import { ServicePicker, type ServicePickerValue, useSelectableServices } from "@/features/services/service-picker";
 import { registerProspectAction } from "./actions";
 
 import { callAction } from "@/lib/action-result";
@@ -19,14 +21,38 @@ const STEPS = [
 
 export function ProspectWizard({
   availableLeads,
-  preselectedLead
+  preselectedLead,
+  preselectedServices = []
 }: {
   availableLeads: LeadRecord[];
   preselectedLead?: LeadRecord | null;
+  preselectedServices?: LeadServiceItem[];
 }) {
   const router = useRouter();
+  const { items: catalogue } = useSelectableServices();
   const [step, setStep] = React.useState(0);
   const [submitting, setSubmitting] = React.useState(false);
+
+  const initialServiceIds = preselectedServices
+    .map((s) => s.serviceId)
+    .filter((id): id is string => Boolean(id));
+  const initialPrimaryId = preselectedServices.find((s) => s.isPrimary)?.serviceId ?? initialServiceIds[0] ?? null;
+  const initialOther = preselectedServices
+    .filter((s) => s.isOther)
+    .map((s) => s.serviceName.replace(/^Other:\s*/i, ""))
+    .join(", ");
+  const initialBudgetTotal = preselectedServices.reduce((acc, s) => acc + (s.budgetPaise ?? 0), 0);
+  const initialTimeline = preselectedServices.find((s) => s.expectedTimeline)?.expectedTimeline ?? "Q1 2027";
+  const initialScope = preselectedServices
+    .map((s) => s.requirements)
+    .filter(Boolean)
+    .join("\n");
+
+  const [servicePicker, setServicePicker] = React.useState<ServicePickerValue>({
+    serviceIds: initialServiceIds,
+    primaryId: initialPrimaryId
+  });
+  const [customServiceText, setCustomServiceText] = React.useState(initialOther);
 
   const [form, setForm] = React.useState({
     existingLeadId: preselectedLead?.id ?? "",
@@ -38,11 +64,10 @@ export function ProspectWizard({
     industry: preselectedLead?.industry ?? "",
     city: preselectedLead?.city ?? "",
     country: preselectedLead?.country ?? "India",
-    interestedServicesText: "Enterprise Web Platform, CRM & Sales Automation",
-    businessObjectives: "",
-    scopeSummary: "",
-    budgetInr: "",
-    expectedTimeline: "Q1 2027",
+    businessObjectives: preselectedServices.find((s) => s.objectives)?.objectives ?? "",
+    scopeSummary: initialScope,
+    budgetInr: initialBudgetTotal > 0 ? String(Math.round(initialBudgetTotal / 100)) : "",
+    expectedTimeline: initialTimeline,
     requirementNotes: "",
     leadStatus: (preselectedLead?.status ?? "warm") as "cold" | "warm" | "hot",
     interested: preselectedLead?.interested ?? true,
@@ -57,6 +82,12 @@ export function ProspectWizard({
       setForm((f) => ({ ...f, existingLeadId: "" }));
       return;
     }
+    const leadSvcs = found.services ?? [];
+    const sIds = leadSvcs.map((s) => s.serviceId).filter((id): id is string => Boolean(id));
+    setServicePicker({
+      serviceIds: sIds,
+      primaryId: leadSvcs.find((s) => s.isPrimary)?.serviceId ?? sIds[0] ?? null
+    });
     setForm((f) => ({
       ...f,
       existingLeadId: found.id,
@@ -72,6 +103,16 @@ export function ProspectWizard({
       interested: found.interested
     }));
   };
+
+  const resolvedServiceNames = React.useMemo(() => {
+    const byId = new Map(catalogue.map((s) => [s.id, s.name]));
+    const picked = servicePicker.serviceIds.map((id) => byId.get(id)).filter((n): n is string => Boolean(n));
+    const extras = customServiceText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return [...new Set([...picked, ...extras])];
+  }, [catalogue, servicePicker.serviceIds, customServiceText]);
 
   const handleRegister = async () => {
     if (submitting) return;
@@ -103,10 +144,8 @@ export function ProspectWizard({
       industry: form.industry || null,
       city: form.city || null,
       country: form.country,
-      interestedServices: form.interestedServicesText
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
+      interestedServices: resolvedServiceNames,
+      serviceIds: servicePicker.serviceIds,
       businessObjectives: form.businessObjectives || null,
       scopeSummary: form.scopeSummary,
       budgetPaise: budgetNum !== null ? Math.round(budgetNum * 100) : null,
@@ -206,8 +245,15 @@ export function ProspectWizard({
 
           {step === 1 ? (
             <div className="space-y-4">
-              <FormField label="Interested Services" required hint="Comma-separated services">
-                <Input value={form.interestedServicesText} onChange={(e) => setForm({ ...form, interestedServicesText: e.target.value })} />
+              <FormField label="Interested Catalogue Services" hint="Pre-populated from lead when linked; pick from active services">
+                <ServicePicker value={servicePicker} onChange={setServicePicker} />
+              </FormField>
+              <FormField label="Additional / Custom Services" hint="Optional comma-separated custom scope items">
+                <Input
+                  value={customServiceText}
+                  onChange={(e) => setCustomServiceText(e.target.value)}
+                  placeholder="Optional custom deliverables not yet in catalogue"
+                />
               </FormField>
               <FormField label="Requirement Summary" required>
                 <Textarea
@@ -273,7 +319,7 @@ export function ProspectWizard({
                 Review Prospective Client Details
               </div>
               <p><strong>Company:</strong> {form.companyName} · Contact: {form.contactPerson}</p>
-              <p><strong>Services:</strong> {form.interestedServicesText}</p>
+              <p><strong>Services:</strong> {resolvedServiceNames.join(", ") || "Carried over from Lead"}</p>
               <p><strong>Scope:</strong> {form.scopeSummary || "Pending"}</p>
               <p><strong>Lifecycle Status:</strong> Prospective Client (`prospect`)</p>
             </div>

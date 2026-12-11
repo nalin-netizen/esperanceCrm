@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ActivityService, canPerform } from "@esperance/ba";
-import { requireServiceContext } from "@/lib/supabase/server";
+import { requirePageAccess } from "@/lib/supabase/server";
 import { oneOf, parsePageParam, parsePageSizeParam } from "@/lib/list-params";
 import { ActivitiesView } from "@/features/crm/activities-meetings-views";
 
@@ -13,7 +13,7 @@ export default async function ActivitiesPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const ctx = await requireServiceContext({ requiredAction: "activity:read" });
+  const ctx = await requirePageAccess("/activities");
   const params = await searchParams;
   const pageSize = parsePageSizeParam(params.psize);
   const page = parsePageParam(params.page);
